@@ -83,7 +83,7 @@ class Costs:
 
 
 def rupees(v):
-    return f"{'-' if v < 0 else ''}₹{abs(v):,.0f}"
+    return f"{'−' if v < 0 else ''}₹{abs(v):,.0f}"
 
 
 def _count(table, key, yes):
