@@ -52,14 +52,17 @@
   .status { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 
   /* sections */
-  main section { padding-block: 32px; border-bottom: 1px solid var(--rule); }
-  .sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; margin-bottom: 20px; }
-  .sec-head p { max-width: 60ch; }
+  main section { padding-block: 28px; border-bottom: 1px solid var(--rule); }
+  .sec-head { margin-bottom: 16px; }
+  .sec-head p { max-width: 72ch; margin-top: 4px; }
   .step { font: 600 12px/1 var(--mono); color: var(--paper); background: var(--ink); padding: 4px 6px; margin-right: 8px; vertical-align: 3px; }
   .grid-2 { display: grid; gap: 24px; }
   .grid-2 > *, .compare > *, .kpis > * { min-width: 0; }  /* let wide tables scroll inside their column, not widen the page */
   .docket .hd span { overflow-wrap: anywhere; }
-  @media (min-width: 960px) { .grid-2 { grid-template-columns: 380px 1fr; align-items: start; } }
+  @media (min-width: 960px) {
+    .grid-2 { grid-template-columns: 340px minmax(0, 1fr); align-items: start; }
+    .grid-2 > .panel { position: sticky; top: 16px; }
+  }
 
   /* forms */
   form, .panel { display: grid; gap: 16px; }
@@ -143,10 +146,17 @@
   .seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   /* decision docket */
+  #decision { container: decision / inline-size; }
   .docket { border: 2px solid var(--ink); }
-  .docket > * { padding: 20px; }
-  .docket > * + * { border-top: 1px solid var(--rule); }
-  .docket .hd { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid var(--ink); padding-block: 12px; font: 600 13px/1.4 var(--mono); }
+  .docket .hd { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid var(--ink); padding: 12px 20px; font: 600 13px/1.4 var(--mono); }
+  .docket > .note { border-bottom: 1px solid var(--rule); }
+  .d-col > * { padding: 20px; }
+  .d-col > * + * { border-top: 1px solid var(--rule); }
+  .d-cols + .d-cols, .d-col + .d-col { border-top: 1px solid var(--rule); }
+  @container decision (min-width: 720px) {
+    .d-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .d-col + .d-col { border-top: 0; border-left: 1px solid var(--rule); }
+  }
   .rec h2 { font-size: 26px; margin-top: 4px; }
   .money { display: flex; flex-wrap: wrap; gap: 8px 32px; margin-top: 16px; }
   .money b { display: block; font: 800 30px/1.1 var(--display); font-variant-numeric: tabular-nums; }
@@ -180,6 +190,7 @@
   .compare { display: grid; gap: 16px; }
   @media (min-width: 720px) { .compare { grid-template-columns: 1fr 1fr; } }
   .compare > div { border: 1px solid var(--rule); padding: 16px; }
+  #change:empty { display: none; }
 
   /* chart */
   .chart-box { position: relative; }
@@ -308,7 +319,7 @@
     <div class="actions">
       <button type="button" class="primary" id="history">Load 3,000 simulated deliveries</button>
     </div>
-    <div id="change" class="compare" style="margin-top:20px" aria-live="polite"></div>
+    <div id="change" class="compare" style="margin-top:16px" aria-live="polite"></div>
   </section>
 
   <section aria-labelledby="s3">
@@ -491,6 +502,7 @@ function renderDecision(d) {
   $("#decision").innerHTML = `<article class="docket fade" aria-label="Recommendation">
     <div class="hd"><span>ORDER #${d.order_id} · ${inr(o.value)} · ${o.payment.toUpperCase()} · ${o.buyer} buyer</span><span>${place}</span></div>
     ${d.pincode_error ? `<div class="note warn">${esc(d.pincode_error)}.</div>` : ""}
+    <div class="d-cols"><div class="d-col">
     <div class="rec">
       <div class="eyebrow">Recommendation</div>
       <h2>${esc(d.label)}</h2>
@@ -501,11 +513,13 @@ function renderDecision(d) {
       <p class="why small">${esc(d.why)}</p>
     </div>
     ${riskBlock(d.risk)}
+    ${addr}
+    </div><div class="d-col">
     ${options ? `<div><div class="eyebrow">Every option, expected profit per order</div>
       <div class="table-scroll"><table style="margin-top:8px"><thead><tr><th>Option</th><th class="n">Expected</th></tr></thead><tbody>${options}</tbody></table></div>
       <p class="hint">Includes your costs, the chance the buyer says yes, and cancelled orders when they don't. You can override: pick any option.</p></div>` : ""}
-    ${addr}
     ${outcomeForm(d)}
+    </div></div>
   </article>`;
   $("#outcome-form")?.addEventListener("submit", recordOutcome);
 }
