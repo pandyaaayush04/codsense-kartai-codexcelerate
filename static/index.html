@@ -367,7 +367,7 @@ function renderDecision(d) {
   const addr = a && a.status === "incomplete" ? `<div>
       <div class="eyebrow">Address check</div>
       <ul class="chips" aria-label="Missing">${[...a.missing, ...a.problems].map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
-      ${a.message ? `<p class="small" style="margin-top:12px">WhatsApp message to the buyer <span class="muted">· ${a.message_source === "llm" ? "written by the AI model" : "template (add an OpenAI key for AI-written messages)"}</span></p>
+      ${a.message ? `<p class="small" style="margin-top:12px">WhatsApp message to the buyer <span class="muted">· ${a.message_source === "llm" ? "written by the AI model" : "template, AI model unavailable right now"}</span></p>
       <p class="bubble" lang="${esc(state.order?.lang || "en")}">${esc(a.message)}</p>` : ""}
     </div>` : a ? `<div><div class="eyebrow">Address check</div><p class="small" style="margin-top:4px">Address has a house number and a landmark.</p></div>` : "";
   $("#decision").innerHTML = `<article class="docket fade" aria-label="Recommendation">

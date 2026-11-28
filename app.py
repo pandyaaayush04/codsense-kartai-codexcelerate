@@ -13,7 +13,7 @@ import address
 import synth
 from engine import Costs, Engine, Order
 
-env = Path(__file__).with_name(".env")  # OPENAI_API_KEY, OPENAI_MODEL, DATA_GOV_IN_KEY
+env = Path(__file__).with_name(".env")  # GEMINI_API_KEY, GEMINI_MODEL, DATA_GOV_IN_KEY
 if env.exists():
     for line in env.read_text(encoding="utf-8").splitlines():
         k, sep, v = line.partition("=")

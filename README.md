@@ -11,11 +11,11 @@ and recommends the best one with the reasons and the rupee impact. Every deliver
 ```
 python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt     # macOS/Linux: .venv/bin/pip
-cp .env.example .env                              # add OPENAI_API_KEY for LLM-written buyer messages (optional)
+cp .env.example .env                              # add GEMINI_API_KEY for AI-written buyer messages (optional)
 .venv/Scripts/uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000/docs. Self-check: `.venv/Scripts/python test_engine.py`. Simulation report: `python synth.py`.
+Open http://127.0.0.1:8000 for the seller console, or /docs for the API. Self-check: `.venv/Scripts/python test_engine.py`. Simulation report: `python synth.py`.
 
 | Endpoint | What it does |
 |---|---|
@@ -32,6 +32,9 @@ Open http://127.0.0.1:8000/docs. Self-check: `.venv/Scripts/python test_engine.p
 - **Decision**: expected profit of each action from the seller's own costs (all editable). Declined confirmations and
   advances count as cancelled orders, so lost sales are priced in. Nudge acceptance rates are learned per city tier
   (Thompson sampling in the simulator).
+- **Pincodes** (`data/pincodes.csv`): one row per pincode with district, state and whether any office delivers,
+  built from the full India Post directory by `build_pincodes.py` (needs a free data.gov.in key). Lookups are local,
+  so the app works without that API. City tier follows the HRA city classes by district (approximate).
 - **Address** (`address.py`): pincode rules first (India Post directory), then an LLM writes the WhatsApp message asking
   the buyer for the missing details in Hindi or English. Falls back to a template without an API key.
 

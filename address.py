@@ -2,45 +2,64 @@
 
 Pincodes: India Post All India Pincode Directory on data.gov.in (Government Open Data License - India).
 """
+import csv
 import json
 import os
 import re
 import urllib.parse
 import urllib.request
 from functools import lru_cache
+from pathlib import Path
 
 PINCODE_API = "https://api.data.gov.in/resource/5c2f62fe-5afa-4119-a499-fec9d604d5bd"
 SAMPLE_KEY = "579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b"  # data.gov.in public sample key, 10 rows per call
 
 # City tiers by district, approximating the HRA city classes (X = tier 1, Y = tier 2); everything else is tier 3. [A]
+# Spellings follow the India Post directory (e.g. AHMADABAD); "NAME/STATE" where a district name exists in two states.
 TIER1 = {"MUMBAI", "MUMBAI SUBURBAN", "KOLKATA", "CHENNAI", "BENGALURU URBAN", "BANGALORE", "HYDERABAD",
-         "MEDCHAL MALKAJGIRI", "RANGAREDDY", "RANGA REDDY", "PUNE", "AHMEDABAD"}
+         "MEDCHAL MALKAJGIRI", "RANGAREDDY", "RANGA REDDY", "PUNE", "AHMEDABAD", "AHMADABAD"}
 TIER2 = {
-    "AGRA", "AJMER", "ALIGARH", "AMRAVATI", "AMRITSAR", "PASCHIM BARDHAMAN", "AURANGABAD", "CHHATRAPATI SAMBHAJINAGAR",
+    "AGRA", "AJMER", "ALIGARH", "AMRAVATI", "AMRITSAR", "PASCHIM BARDHAMAN", "AURANGABAD/MAHARASHTRA", "CHHATRAPATI SAMBHAJINAGAR",
     "BAREILLY", "BELAGAVI", "BELGAUM", "BHAVNAGAR", "BHOPAL", "KHORDHA", "KHURDA", "BIKANER", "BOKARO", "CHANDIGARH",
     "COIMBATORE", "CUTTACK", "DEHRADUN", "DHANBAD", "DURG", "ERODE", "FARIDABAD", "FIROZABAD", "GHAZIABAD", "GORAKHPUR",
     "KALABURAGI", "GULBARGA", "GUNTUR", "GWALIOR", "GURUGRAM", "GURGAON", "KAMRUP METRO", "DHARWAD", "INDORE", "JABALPUR",
-    "JAIPUR", "JALANDHAR", "JAMMU", "JAMNAGAR", "EAST SINGHBHUM", "JHANSI", "JODHPUR", "KAKINADA", "EAST GODAVARI",
+    "JAIPUR", "JALANDHAR", "JAMMU", "JAMNAGAR", "EAST SINGHBHUM", "EAST SINGHBUM", "JHANSI", "JODHPUR", "KAKINADA", "EAST GODAVARI",
     "KANNUR", "KANPUR NAGAR", "ERNAKULAM", "KOTTAYAM", "KOLHAPUR", "KOLLAM", "KOTA", "KOZHIKODE", "KURNOOL", "LUCKNOW",
     "LUDHIANA", "MADURAI", "MALAPPURAM", "MATHURA", "NORTH GOA", "SOUTH GOA", "DAKSHINA KANNADA", "MEERUT", "MORADABAD",
     "MYSURU", "MYSORE", "NAGPUR", "NANDED", "NASHIK", "NELLORE", "SPSR NELLORE", "GAUTAM BUDDHA NAGAR", "PALAKKAD",
     "PATNA", "PUDUCHERRY", "PONDICHERRY", "PRAYAGRAJ", "ALLAHABAD", "RAIPUR", "RAJKOT", "RANCHI", "SUNDARGARH", "SALEM",
     "SANGLI", "DARJEELING", "SOLAPUR", "SRINAGAR", "THIRUVANANTHAPURAM", "THRISSUR", "TIRUCHIRAPPALLI", "TIRUCHIRAPALLI",
     "TIRUPATI", "TIRUNELVELI", "TIRUPPUR", "UJJAIN", "VADODARA", "VARANASI", "PALGHAR", "THANE", "KRISHNA", "NTR",
-    "VISAKHAPATNAM", "WARANGAL", "HANUMAKONDA", "SURAT",
+    "VISAKHAPATNAM", "VISAKHAPATANAM", "WARANGAL", "HANUMAKONDA", "SURAT",
 }
 
 
 def tier(district, state):
-    d = district.upper().strip()
-    if d in TIER1 or state.upper().strip() == "DELHI":
+    d, s = district.upper().strip(), state.upper().strip()
+    if d in TIER1 or s == "DELHI":
         return 1
-    return 2 if d in TIER2 else 3
+    return 2 if d in TIER2 or f"{d}/{s}" in TIER2 else 3
 
 
-@lru_cache(maxsize=4096)  # ponytail: in-memory cache; add a disk cache if the demo must work offline
+LOCAL_FILE = Path(__file__).parent / "data" / "pincodes.csv"  # built by build_pincodes.py
+LOCAL = {}
+if LOCAL_FILE.exists():
+    with open(LOCAL_FILE, encoding="utf-8") as f:
+        LOCAL = {r["pincode"]: r for r in csv.DictReader(f)}
+
+
+def _place(pincode, district, state, delivery):
+    return {"pincode": pincode, "district": district.title(), "state": state.title(), "tier": tier(district, state),
+            "delivery_office": delivery}
+
+
+@lru_cache(maxsize=4096)
 def lookup(pincode):
-    """Post offices for a pincode, or None if India Post has no such pincode. Raises OSError if the API is down."""
+    """District, state and tier for a pincode, or None if India Post has no such pincode.
+    Uses the local copy of the directory when present; otherwise the live API (raises OSError if it is down)."""
+    if LOCAL:
+        r = LOCAL.get(pincode)
+        return _place(pincode, r["district"], r["state"], r["delivery"] == "1") if r else None
     query = urllib.parse.urlencode({"api-key": os.environ.get("DATA_GOV_IN_KEY") or SAMPLE_KEY, "format": "json",
                                     "limit": 10, "filters[pincode]": pincode})
     for attempt in range(2):  # the API sometimes returns an empty body: retry that once, fail fast on anything else
@@ -56,10 +75,8 @@ def lookup(pincode):
             raise OSError("India Post pincode directory is not responding") from e
     if not records:
         return None
-    district, state = records[0]["district"], records[0]["statename"]
-    return {"pincode": pincode, "district": district.title(), "state": state.title(), "tier": tier(district, state),
-            "offices": [r["officename"] for r in records],
-            "delivery_office": any(r["delivery"] == "Delivery" for r in records)}
+    return _place(pincode, records[0]["district"], records[0]["statename"],
+                  any(r["delivery"] == "Delivery" for r in records))
 
 
 PIN = re.compile(r"\b[1-9]\d{5}\b")
@@ -95,24 +112,26 @@ HINDI_ITEMS = {"full address": "पूरा पता", "house or flat number":
 
 
 def buyer_message(address, missing, lang="en"):
-    """WhatsApp message asking for the missing details. Uses OpenAI when OPENAI_API_KEY is set, else a template.
+    """WhatsApp message asking for the missing details. Uses Gemini when GEMINI_API_KEY is set, else a template.
     Returns (message, source)."""
     items = ", ".join(missing) or "full address with a nearby landmark"
-    key = os.environ.get("OPENAI_API_KEY")
+    key = os.environ.get("GEMINI_API_KEY")
     if key:
         try:
-            return _openai(key, address, items, lang), "llm"
+            return _llm(key, address, items, lang), "llm"
         except (OSError, ValueError, KeyError) as e:
-            print(f"OpenAI call failed, using template: {e}")
+            print(f"Gemini call failed, using template: {e}")
     if lang == "hi":
         items = ", ".join(HINDI_ITEMS.get(m, m) for m in missing) or "पूरा पता"
     return TEMPLATES[lang].format(items=items), "template"
 
 
-def _openai(key, address, items, lang):
+LLM_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"  # Gemini, OpenAI-compatible
+
+
+def _llm(key, address, items, lang):
     body = {
-        "model": os.environ.get("OPENAI_MODEL") or "gpt-4o-mini",
-        "temperature": 0.3,
+        "model": os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite",
         "messages": [
             {"role": "system", "content":
                 "You write one short WhatsApp message from a small Indian online store to a buyer whose delivery "
@@ -122,7 +141,7 @@ def _openai(key, address, items, lang):
             {"role": "user", "content": f"Address as typed: <<<{address}>>>\nMissing: {items}"},
         ],
     }
-    req = urllib.request.Request("https://api.openai.com/v1/chat/completions", data=json.dumps(body).encode(),
+    req = urllib.request.Request(LLM_URL, data=json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with urllib.request.urlopen(req, timeout=10) as resp:
         return json.load(resp)["choices"][0]["message"]["content"].strip()
