@@ -82,6 +82,10 @@ class Costs:
         return max(0, self.rto_loss - self.advance(value)) if mode == "partial" else self.rto_loss
 
 
+def rupees(v):
+    return f"{'-' if v < 0 else ''}₹{abs(v):,.0f}"
+
+
 def _count(table, key, yes):
     row = table.setdefault(key, [0, 0])
     row[0 if yes else 1] += 1
@@ -172,11 +176,12 @@ class Engine:
             "ask_address": fix,
             "label": labels[best] + suffix,
             "expected_profit": round(options[best] - extra, 2),
+            "as_is_profit": round(as_is, 2),
             "options": [{"action": a, "label": labels[a] + suffix, "expected_profit": round(options[a] - extra, 2)}
                         for a in ranked],
             "why": f"Return risk {p:.0%} (90% range {est['low']:.0%}-{est['high']:.0%}). "
                    f"{labels[best]}{suffix} has the highest expected profit: "
-                   f"₹{options[best] - extra:.0f} per order vs ₹{as_is:.0f} shipping as-is.",
+                   f"{rupees(options[best] - extra)} per order vs {rupees(as_is)} shipping as COD without asking.",
         }
 
     def learn(self, order, action, accepted=None, returned=None, address_fixed=None):

@@ -103,42 +103,48 @@ def simulate(n=3000, seed=1, costs=None, engine=None):
     engine = engine or Engine(costs, seed=seed)
     rng = random.Random(seed + 1000)
     names = ["ship", "confirm", "prepaid_discount", "partial_cod", "codsense"]
-    stats = {p: {"profit": 0.0, "returned": 0, "shipped": 0, "cancelled": 0} for p in names}
-    mix, curve, cod_orders = {a: 0 for a in ACTIONS}, [], 0
+    blank = lambda: {"orders": 0, "profit": 0.0, "returned": 0, "shipped": 0, "cancelled": 0}
+    stats = {p: blank() for p in names}
+    tiers = {p: {t: blank() | {"actions": dict.fromkeys(ACTIONS, 0)} for t in (1, 2, 3)} for p in ("ship", "codsense")}
+    curve, cod_orders = [], 0
 
-    def add(policy, r):
-        s = stats[policy]
-        s["profit"] += r["profit"]
-        if r["returned"] is None:
-            s["cancelled"] += 1
-        else:
-            s["shipped"] += 1
-            s["returned"] += r["returned"]
+    def add(policy, r, order, action=None):
+        rows = [stats[policy]] + ([tiers[policy][order.tier]] if policy in tiers and order.payment == "cod" else [])
+        for s in rows:
+            s["orders"] += 1
+            s["profit"] += r["profit"]
+            if r["returned"] is None:
+                s["cancelled"] += 1
+            else:
+                s["shipped"] += 1
+                s["returned"] += r["returned"]
+        if action and len(rows) > 1:
+            rows[1]["actions"][action] += 1
 
     for i, order in enumerate(make_orders(n, seed)):
         u = (rng.random(), rng.random(), rng.random())
         if order.payment != "cod":  # prepaid ships the same under every policy, and still teaches the engine
             r = outcome(order, "ship", False, u, costs)
             for p in names:
-                add(p, r)
+                add(p, r, order)
             engine.learn(order, "ship", returned=r["returned"])
-            continue
-        cod_orders += 1
-        for p in names[:-1]:
-            add(p, outcome(order, p, False, u, costs))
-        d = engine.decide(order, sample=True)
-        r = outcome(order, d["action"], d["ask_address"], u, costs)
-        engine.learn(order, d["action"], r["accepted"], r["returned"], r["address_fixed"])
-        add("codsense", r)
-        mix[d["action"]] += 1
-        if (i + 1) % 100 == 0:
-            curve.append({"orders": i + 1, "codsense": round(stats["codsense"]["profit"]),
-                          "ship_all": round(stats["ship"]["profit"])})
+        else:
+            cod_orders += 1
+            for p in names[:-1]:
+                add(p, outcome(order, p, False, u, costs), order, p)
+            d = engine.decide(order, sample=True)
+            r = outcome(order, d["action"], d["ask_address"], u, costs)
+            engine.learn(order, d["action"], r["accepted"], r["returned"], r["address_fixed"])
+            add("codsense", r, order, d["action"])
+        if (i + 1) % max(1, n // 60) == 0 or i + 1 == n:
+            curve.append({"orders": i + 1} | {p: round(stats[p]["profit"]) for p in names})
 
-    for s in stats.values():
+    for s in [*stats.values(), *(t for p in tiers.values() for t in p.values())]:
         s["profit"] = round(s["profit"])
         s["rto_rate"] = round(s["returned"] / max(1, s["shipped"]), 3)
-    return {"orders": n, "cod_orders": cod_orders, "policies": stats, "codsense_actions": mix,
+        s["cancel_rate"] = round(s["cancelled"] / max(1, s["orders"]), 3)
+    return {"orders": n, "cod_orders": cod_orders, "policies": stats, "by_tier": tiers,
+            "codsense_actions": {a: sum(t["actions"][a] for t in tiers["codsense"].values()) for a in ACTIONS},
             "curve": curve, "engine": engine}
 
 

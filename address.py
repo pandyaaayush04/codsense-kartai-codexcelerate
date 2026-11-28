@@ -43,15 +43,17 @@ def lookup(pincode):
     """Post offices for a pincode, or None if India Post has no such pincode. Raises OSError if the API is down."""
     query = urllib.parse.urlencode({"api-key": os.environ.get("DATA_GOV_IN_KEY") or SAMPLE_KEY, "format": "json",
                                     "limit": 10, "filters[pincode]": pincode})
-    for attempt in range(2):  # the API sometimes returns an empty body; one retry
+    for attempt in range(2):  # the API sometimes returns an empty body: retry that once, fail fast on anything else
         try:
             req = urllib.request.Request(f"{PINCODE_API}?{query}", headers={"User-Agent": "codsense/0.1"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 records = json.load(resp).get("records", [])
             break
-        except (OSError, ValueError):
+        except ValueError:
             if attempt:
-                raise OSError("India Post pincode directory is not responding")
+                raise OSError("India Post pincode directory sent an unreadable reply")
+        except OSError as e:
+            raise OSError("India Post pincode directory is not responding") from e
     if not records:
         return None
     district, state = records[0]["district"], records[0]["statename"]

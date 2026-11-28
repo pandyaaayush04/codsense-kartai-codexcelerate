@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CODSense · Seller console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Deck palette: ink on white, red marks returns only. Series slots from the validated categorical order. */
+  :root {
+    color-scheme: light;
+    --paper: #ffffff;
+    --ink: #1b1f24;
+    --grey: #5c6670;
+    --rule: #d5d9de;
+    --panel: #f1f2f4;
+    --red: #c8102e;
+    --red-wash: rgb(200 16 46 / 0.12);
+    --good: #0f7b2f;
+    --focus: #2370cd;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --shadow-ring: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 4px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.10);
+    --display: "Archivo", "Segoe UI", sans-serif;
+    --body: "IBM Plex Sans", "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", Consolas, monospace;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--paper); color: var(--ink); font: 16px/1.5 var(--body); -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 20px; }
+  h1, h2, h3 { font-family: var(--display); line-height: 1.2; text-wrap: balance; }
+  h2 { font-size: 22px; font-weight: 800; letter-spacing: -0.01em; }
+  h3 { font-size: 17px; font-weight: 700; }
+  p { text-wrap: pretty; }
+  .eyebrow { font: 500 12px/1.4 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--grey); }
+  .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--grey); }
+  .small { font-size: 14px; }
+  .red { color: var(--red); }
+
+  /* header */
+  header { border-bottom: 2px solid var(--ink); }
+  header .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding-block: 16px; }
+  .brand { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .brand h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; }
+  .status { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+
+  /* sections */
+  main section { padding-block: 32px; border-bottom: 1px solid var(--rule); }
+  .sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; margin-bottom: 20px; }
+  .sec-head p { max-width: 60ch; }
+  .step { font: 600 12px/1 var(--mono); color: var(--paper); background: var(--ink); padding: 4px 6px; margin-right: 8px; vertical-align: 3px; }
+  .grid-2 { display: grid; gap: 24px; }
+  .grid-2 > *, .compare > *, .kpis > * { min-width: 0; }  /* let wide tables scroll inside their column, not widen the page */
+  .docket .hd span { overflow-wrap: anywhere; }
+  @media (min-width: 960px) { .grid-2 { grid-template-columns: 380px 1fr; align-items: start; } }
+
+  /* forms */
+  form, .panel { display: grid; gap: 16px; }
+  .panel { background: var(--panel); padding: 20px; }
+  label, legend { display: block; font-size: 14px; font-weight: 500; margin-bottom: 4px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  input, select, textarea {
+    width: 100%; min-height: 44px; padding: 10px 12px; font: inherit; color: var(--ink); background: var(--paper);
+    border: 1px solid var(--grey); border-radius: 0;
+  }
+  textarea { min-height: 76px; resize: vertical; }
+  fieldset { border: 0; padding: 0; min-width: 0; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .hint { font-size: 13px; color: var(--grey); margin-top: 4px; }
+
+  /* buttons */
+  button {
+    min-height: 44px; padding: 10px 16px; font: 600 15px/1.2 var(--body); cursor: pointer; border-radius: 0;
+    border: 2px solid var(--ink); background: var(--paper); color: var(--ink);
+    transition: transform 160ms var(--ease-out); -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  }
+  button.primary { background: var(--ink); color: var(--paper); }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { opacity: 0.5; cursor: progress; }
+  button.link { border: 0; padding: 10px 4px; text-decoration: underline; text-underline-offset: 3px; background: none; }
+  @media (hover: hover) { button:hover:not(:disabled) { background: var(--panel); } button.primary:hover:not(:disabled) { background: #000; } }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+  /* segmented radios */
+  .seg { display: flex; flex-wrap: wrap; gap: 8px; }
+  .seg label { margin: 0; }
+  .seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .seg span { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--grey); cursor: pointer; font-weight: 500; }
+  .seg input:checked + span { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  /* decision docket */
+  .docket { border: 2px solid var(--ink); }
+  .docket > * { padding: 20px; }
+  .docket > * + * { border-top: 1px solid var(--rule); }
+  .docket .hd { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid var(--ink); padding-block: 12px; font: 600 13px/1.4 var(--mono); }
+  .rec h2 { font-size: 26px; margin-top: 4px; }
+  .money { display: flex; flex-wrap: wrap; gap: 8px 32px; margin-top: 16px; }
+  .money b { display: block; font: 800 30px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+  .why { margin-top: 12px; max-width: 70ch; }
+  .fade { animation: fade 200ms var(--ease-out); }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+
+  .meter { position: relative; height: 16px; background: var(--panel); margin: 12px 0 6px; }
+  .meter .band { position: absolute; top: 0; bottom: 0; background: var(--red-wash); }
+  .meter .pt { position: absolute; top: -4px; bottom: -4px; width: 3px; background: var(--red); transform: translateX(-1px); }
+  .scale { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--grey); }
+  .reasons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding: 0; list-style: none; }
+  .reasons li { border: 1px solid var(--rule); padding: 4px 10px; font-size: 14px; }
+
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font: 500 12px/1.4 var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--grey); }
+  td.n, th.n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.best td { font-weight: 600; }
+  .tag { display: inline-block; font: 600 11px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; padding: 4px 6px; background: var(--ink); color: var(--paper); margin-left: 8px; vertical-align: 2px; }
+  .table-scroll { overflow-x: auto; }
+
+  .bubble { background: var(--panel); padding: 14px 16px; max-width: 52ch; margin-top: 8px; white-space: pre-wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; margin-top: 8px; }
+  .chips li { font-size: 14px; padding: 4px 10px; border: 1px dashed var(--grey); }
+  .note { font-size: 14px; padding: 12px 14px; border-left: 3px solid var(--ink); background: var(--panel); }
+  .note.warn { border-left-color: var(--red); }
+  .empty { padding: 40px 20px; text-align: center; color: var(--grey); border: 1px dashed var(--rule); }
+
+  /* compare strip */
+  .compare { display: grid; gap: 16px; }
+  @media (min-width: 720px) { .compare { grid-template-columns: 1fr 1fr; } }
+  .compare > div { border: 1px solid var(--rule); padding: 16px; }
+
+  /* chart */
+  .chart-box { position: relative; }
+  .chart-box svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart-box text { font: 12px var(--mono); fill: var(--grey); }
+  .chart-box .lbl { fill: var(--ink); font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0; list-style: none; font-size: 14px; margin-bottom: 8px; }
+  .legend i { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 6px; }
+  .tip {
+    position: absolute; pointer-events: none; background: var(--paper); padding: 10px 12px; min-width: 190px;
+    border: 1px solid transparent; box-shadow: var(--shadow-ring); font: 13px/1.5 var(--mono); opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .tip.on { opacity: 1; }
+  .tip div { display: flex; justify-content: space-between; gap: 16px; }
+  details summary { cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; font-weight: 500; }
+
+  .kpis { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 24px; }
+  .kpis > div { border-top: 2px solid var(--ink); padding-top: 8px; }
+  .kpis b { display: block; font: 800 28px/1.15 var(--display); font-variant-numeric: tabular-nums; margin-top: 4px; }
+
+  footer { padding-block: 32px 48px; font-size: 14px; color: var(--grey); }
+  footer p + p { margin-top: 8px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: none; }
+    button:active:not(:disabled) { transform: none; }
+    .fade { animation: fade-only 200ms ease; }
+    @keyframes fade-only { from { opacity: 0; } }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand">
+      <h1>CODSense</h1>
+      <span class="eyebrow">Seller console · decides what to do with each COD order</span>
+    </div>
+    <div class="status">
+      <span class="small">Learned from <b class="num" id="live-count">0</b> delivery results</span>
+      <button type="button" class="link" id="reset">Start fresh</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section aria-labelledby="s1">
+    <div class="sec-head">
+      <h2 id="s1"><span class="step">1</span>A COD order arrives</h2>
+      <p class="muted small">CODSense estimates the chance the parcel comes back, prices every option with your costs and recommends the most profitable one. It never blocks COD.</p>
+    </div>
+    <div class="grid-2">
+      <form id="order" class="panel" novalidate>
+        <div class="row">
+          <div>
+            <label for="value">Order value (₹)</label>
+            <input id="value" name="value" type="number" inputmode="numeric" min="1" max="500000" step="1" required value="1450">
+          </div>
+          <div>
+            <label for="pincode">Pincode</label>
+            <input id="pincode" name="pincode" inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" value="845305" autocomplete="postal-code">
+          </div>
+        </div>
+        <fieldset>
+          <legend>Payment chosen at checkout</legend>
+          <div class="seg">
+            <label><input type="radio" name="payment" value="cod" checked><span>Cash on delivery</span></label>
+            <label><input type="radio" name="payment" value="prepaid"><span>Prepaid</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Buyer</legend>
+          <div class="seg">
+            <label><input type="radio" name="buyer" value="new" checked><span>New</span></label>
+            <label><input type="radio" name="buyer" value="repeat"><span>Ordered before</span></label>
+          </div>
+        </fieldset>
+        <div>
+          <label for="address">Delivery address as typed</label>
+          <textarea id="address" name="address" maxlength="500" autocomplete="street-address">Raxaul Bazar</textarea>
+        </div>
+        <div class="row">
+          <div>
+            <label for="tier">City tier if pincode can't be checked</label>
+            <select id="tier" name="tier"><option value="1">Tier 1 (metro)</option><option value="2">Tier 2</option><option value="3" selected>Tier 3</option></select>
+          </div>
+          <div>
+            <label for="lang">Message to buyer in</label>
+            <select id="lang" name="lang"><option value="en">English</option><option value="hi">Hindi</option></select>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary" id="decide-btn">Get recommendation</button>
+          <button type="button" id="random">Random order</button>
+        </div>
+        <p class="hint" id="form-error" role="alert"></p>
+      </form>
+
+      <div id="decision" aria-live="polite">
+        <div class="empty">Enter an order to see the recommendation.</div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="s2">
+    <div class="sec-head">
+      <h2 id="s2"><span class="step">2</span>Delivery results come in</h2>
+      <p class="muted small">Every delivered or returned parcel updates the model. Record results on the order above one by one, or load a simulated delivery history to watch the recommendation change.</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="primary" id="history">Load 3,000 simulated deliveries</button>
+    </div>
+    <div id="change" class="compare" style="margin-top:20px" aria-live="polite"></div>
+  </section>
+
+  <section aria-labelledby="s3">
+    <div class="sec-head">
+      <h2 id="s3"><span class="step">3</span>Try a rule before using it</h2>
+      <p class="muted small">Change your costs and see what CODSense would have earned against fixed rules on the same simulated buyers.</p>
+    </div>
+    <div class="grid-2">
+      <form id="whatif" class="panel" novalidate>
+        <div class="row">
+          <div><label for="c-margin">Gross margin (%)</label><input id="c-margin" type="number" min="0" max="95" step="1" data-k="margin" data-scale="100"></div>
+          <div><label for="c-shipping">Shipping (₹)</label><input id="c-shipping" type="number" min="0" max="1000" step="1" data-k="shipping"></div>
+        </div>
+        <div class="row">
+          <div><label for="c-rto">Loss per return (₹)</label><input id="c-rto" type="number" min="0" max="5000" step="10" data-k="rto_loss"></div>
+          <div><label for="c-confirm">Confirmation cost (₹)</label><input id="c-confirm" type="number" min="0" max="100" step="0.5" data-k="confirm_cost"></div>
+        </div>
+        <div class="row">
+          <div><label for="c-discount">Prepaid discount (%)</label><input id="c-discount" type="number" min="0" max="50" step="1" data-k="discount_pct" data-scale="100"></div>
+          <div><label for="c-advance">COD advance (%)</label><input id="c-advance" type="number" min="0" max="100" step="1" data-k="advance_pct" data-scale="100"></div>
+        </div>
+        <div>
+          <label for="c-orders">Simulated orders</label>
+          <input id="c-orders" type="number" min="100" max="20000" step="100" value="3000">
+          <p class="hint">Loss per return: ₹350 is ClickPost's loaded cost on a ₹1,200 order. The rest are editable assumptions.</p>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary" id="run">Run simulation</button>
+          <button type="button" id="apply">Use these costs live</button>
+        </div>
+        <p class="hint" id="apply-note" role="status"></p>
+      </form>
+      <div id="sim" aria-live="polite"><div class="empty">Run the simulation to compare policies.</div></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="s4">
+    <div class="sec-head">
+      <h2 id="s4"><span class="step">4</span>Fairness by city tier</h2>
+      <p class="muted small">Tier-3 buyers return more parcels (12.0% vs 6.6% in metros, ClickPost), so pincode-wide COD blocks hit them first. CODSense keeps a way to order open for every tier. Here is what it asks of each.</p>
+    </div>
+    <div id="fair"><div class="empty">Run the simulation in step 3 to see the breakdown.</div></div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p><b>Real vs simulated.</b> Real: published RTO rates (ClickPost FY2026, Meesho filings), the India Post pincode directory (data.gov.in, GODL-India) and the cost model. Simulated: every delivery outcome on this page. Courier data is not public, so outcomes come from a synthetic world checked against the published numbers. It shows the method working, not real-world accuracy.</p>
+  <p>Sample addresses are illustrative, not real customers. Team SoloNaut · Code to Cart Buildathon.</p>
+</footer>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const inr = (v) => (v < 0 ? "−₹" : "₹") + Math.abs(Math.round(v)).toLocaleString("en-IN");
+const lakh = (v) => !v ? "₹0" : (v < 0 ? "−" : "") + "₹" + (Math.abs(v) >= 1e5 ? (Math.abs(v) / 1e5).toFixed(2) + "L" : Math.round(Math.abs(v) / 1e3) + "k");
+const pct = (v, d = 0) => (v * 100).toFixed(d) + "%";
+const NAMES = { ship: "Ship everything as COD", confirm: "Always confirm first", prepaid_discount: "Always offer prepaid discount",
+  partial_cod: "Always ask an advance", codsense: "CODSense" };
+const ACTION_SHORT = { ship: "Ship as COD", confirm: "Confirm", prepaid_discount: "Prepaid discount", partial_cod: "Advance" };
+const state = { order: null, decision: null, before: null };
+
+async function api(path, body, method) {
+  const res = await fetch(path, { method: method || (body ? "POST" : "GET"), headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed (" + res.status + ")");
+  return data;
+}
+
+async function busy(btn, label, fn) {
+  const text = btn.textContent;
+  btn.disabled = true; btn.textContent = label;
+  try { return await fn(); } finally { btn.disabled = false; btn.textContent = text; }
+}
+
+function readOrder() {
+  const f = $("#order");
+  const value = Number(f.value.value), pin = f.pincode.value.trim();
+  if (!(value > 0)) throw new Error("Enter the order value in rupees.");
+  if (pin && !/^[1-9]\d{5}$/.test(pin)) throw new Error("Pincode is 6 digits and cannot start with 0.");
+  return { value, payment: f.payment.value, buyer: f.buyer.value, pincode: pin || null, tier: Number(f.tier.value),
+    address: f.address.value.trim() || null, lang: f.lang.value };
+}
+
+async function decide() {
+  $("#form-error").textContent = "";
+  let order;
+  try { order = readOrder(); } catch (e) { $("#form-error").textContent = e.message; return; }
+  await busy($("#decide-btn"), "Deciding…", async () => {
+    try {
+      state.order = order;
+      state.decision = await api("/decide", order);
+      renderDecision(state.decision);
+    } catch (e) { $("#form-error").textContent = e.message; }
+  });
+}
+
+function riskBlock(r) {
+  const reasons = r.reasons.map((x) => `<li>${esc(x.factor)} <span class="num ${x.effect > 0 ? "red" : ""}">${x.effect > 0 ? "+" : "−"}${Math.round(Math.abs(x.effect) * 100)}%</span></li>`).join("");
+  return `<div>
+    <div class="eyebrow">Return risk</div>
+    <p><b class="num red" style="font-size:22px">${pct(r.risk)}</b> chance this parcel comes back <span class="muted">(90% range ${pct(r.low)}–${pct(r.high)})</span></p>
+    <div class="meter" role="img" aria-label="Return risk ${pct(r.risk)}, range ${pct(r.low)} to ${pct(r.high)}">
+      <div class="band" style="left:${r.low * 100}%;width:${(r.high - r.low) * 100}%"></div>
+      <div class="pt" style="left:${r.risk * 100}%"></div>
+    </div>
+    <div class="scale" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
+    ${reasons ? `<ul class="reasons" aria-label="What moves the risk">${reasons}</ul>` : ""}
+    <p class="hint">${r.outcomes_seen ? `Learned from ${r.outcomes_seen.toLocaleString("en-IN")} results like this. ` : "No delivery history yet: starting from published industry rates. "}The range narrows as results come in.</p>
+  </div>`;
+}
+
+function renderDecision(d) {
+  const o = d.order, pin = d.pincode, a = d.address_check;
+  const place = pin ? `${esc(pin.district)}, ${esc(pin.state)} · tier ${pin.tier}` : `tier ${o.tier}${d.pincode_error ? " (assumed)" : ""}`;
+  const best = d.options[0];
+  const options = d.options.map((x, i) => `<tr class="${i ? "" : "best"}"><td>${esc(x.label)}${i ? "" : '<span class="tag">Best</span>'}</td><td class="n">${inr(x.expected_profit)}</td></tr>`).join("");
+  const addr = a && a.status === "incomplete" ? `<div>
+      <div class="eyebrow">Address check</div>
+      <ul class="chips" aria-label="Missing">${[...a.missing, ...a.problems].map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
+      ${a.message ? `<p class="small" style="margin-top:12px">WhatsApp message to the buyer <span class="muted">· ${a.message_source === "llm" ? "written by the AI model" : "template (add an OpenAI key for AI-written messages)"}</span></p>
+      <p class="bubble" lang="${esc(state.order?.lang || "en")}">${esc(a.message)}</p>` : ""}
+    </div>` : a ? `<div><div class="eyebrow">Address check</div><p class="small" style="margin-top:4px">Address has a house number and a landmark.</p></div>` : "";
+  $("#decision").innerHTML = `<article class="docket fade" aria-label="Recommendation">
+    <div class="hd"><span>ORDER #${d.order_id} · ${inr(o.value)} · ${o.payment.toUpperCase()} · ${o.buyer} buyer</span><span>${place}</span></div>
+    ${d.pincode_error ? `<div class="note warn">${esc(d.pincode_error)}.</div>` : ""}
+    <div class="rec">
+      <div class="eyebrow">Recommendation</div>
+      <h2>${esc(d.label)}</h2>
+      <div class="money">
+        <div><span class="small muted">Expected profit</span><b>${inr(d.expected_profit)}</b></div>
+        ${d.as_is_profit != null ? `<div><span class="small muted">Shipping as COD without asking</span><b class="muted">${inr(d.as_is_profit)}</b></div>` : ""}
+      </div>
+      <p class="why small">${esc(d.why)}</p>
+    </div>
+    ${riskBlock(d.risk)}
+    ${options ? `<div><div class="eyebrow">Every option, expected profit per order</div>
+      <div class="table-scroll"><table style="margin-top:8px"><thead><tr><th>Option</th><th class="n">Expected</th></tr></thead><tbody>${options}</tbody></table></div>
+      <p class="hint">Includes your costs, the chance the buyer says yes, and cancelled orders when they don't. You can override: pick any option.</p></div>` : ""}
+    ${addr}
+    ${outcomeForm(d)}
+  </article>`;
+  $("#outcome-form")?.addEventListener("submit", recordOutcome);
+}
+
+function seg(name, legend, opts) {
+  return `<fieldset><legend>${legend}</legend><div class="seg">${opts.map(([v, l], i) =>
+    `<label><input type="radio" name="${name}" value="${v}" ${i ? "" : "checked"}><span>${l}</span></label>`).join("")}</div></fieldset>`;
+}
+
+function outcomeForm(d) {
+  const nudge = d.action !== "ship";
+  return `<form id="outcome-form">
+    <div class="eyebrow">Record what happened</div>
+    ${nudge ? seg("accepted", "Did the buyer say yes?", [["true", "Yes"], ["false", "No"]]) : ""}
+    ${d.ask_address ? seg("address_fixed", "Did they send the missing details?", [["true", "Yes"], ["false", "No"]]) : ""}
+    ${seg("result", "Parcel", [["false", "Delivered"], ["true", "Returned (RTO)"], ["null", "Cancelled before dispatch"]])}
+    <div class="actions"><button type="submit">Record result</button></div>
+    <p class="hint" id="outcome-note" role="status"></p>
+  </form>`;
+}
+
+async function recordOutcome(ev) {
+  ev.preventDefault();
+  const f = ev.target, val = (n) => (f[n] ? JSON.parse(f[n].value) : null);
+  try {
+    const r = await api("/outcome", { order_id: state.decision.order_id, accepted: val("accepted"), returned: val("result"), address_fixed: val("address_fixed") });
+    $("#live-count").textContent = r.live_outcomes.toLocaleString("en-IN");
+    $("#outcome-note").textContent = `Recorded. For an order like this the model now says: ${r.now.label}, risk ${pct(r.now.risk.risk)}.`;
+  } catch (e) { $("#outcome-note").textContent = e.message; }
+}
+
+function costs() {
+  const c = {};
+  document.querySelectorAll("#whatif [data-k]").forEach((i) => { c[i.dataset.k] = Number(i.value) / Number(i.dataset.scale || 1); });
+  return c;
+}
+function fillCosts(c) {
+  document.querySelectorAll("#whatif [data-k]").forEach((i) => { i.value = +(c[i.dataset.k] * Number(i.dataset.scale || 1)).toFixed(2); });
+}
+
+async function loadHistory() {
+  if (!state.order) await decide();
+  const before = state.decision;
+  await busy($("#history"), "Simulating deliveries…", async () => {
+    try {
+      const sim = await api("/simulate", { orders: 3000, seed: 1, costs: costs(), train_live: true });
+      $("#live-count").textContent = sim.live_outcomes.toLocaleString("en-IN");
+      renderSim(sim);
+      const after = await api("/decide", state.order);
+      state.decision = after;
+      renderDecision(after);
+      const card = (t, d) => `<div><div class="eyebrow">${t}</div><h3 style="margin-top:6px">${esc(d.label)}</h3>
+        <p class="small" style="margin-top:8px">Risk <b class="num red">${pct(d.risk.risk)}</b> <span class="muted">(${pct(d.risk.low)}–${pct(d.risk.high)})</span> · expected <b class="num">${inr(d.expected_profit)}</b></p></div>`;
+      $("#change").innerHTML = card("Before: industry rates only", before) + card(`After ${sim.live_outcomes.toLocaleString("en-IN")} delivery results`, after);
+    } catch (e) { $("#change").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; }
+  });
+}
+
+async function runSim(ev) {
+  ev?.preventDefault();
+  const n = Number($("#c-orders").value) || 3000;
+  await busy($("#run"), "Running…", async () => {
+    try { renderSim(await api("/simulate", { orders: Math.min(20000, Math.max(100, n)), seed: 1, costs: costs() })); }
+    catch (e) { $("#sim").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; }
+  });
+}
+
+function renderSim(sim) {
+  state.lastSim = sim;
+  const P = sim.policies, ship = P.ship.profit;
+  const fixed = ["confirm", "prepaid_discount", "partial_cod"].sort((a, b) => P[b].profit - P[a].profit);
+  const bestFixed = fixed[0];
+  const order = ["codsense", ...fixed, "ship"];
+  const rows = order.map((k) => `<tr class="${k === "codsense" ? "best" : ""}"><td>${NAMES[k]}</td><td class="n">${lakh(P[k].profit)}</td>
+    <td class="n">${k === "ship" ? "—" : (P[k].profit >= ship ? "+" : "−") + Math.abs(Math.round((P[k].profit / ship - 1) * 100)) + "%"}</td>
+    <td class="n red">${pct(P[k].rto_rate, 1)}</td><td class="n">${pct(P[k].cancel_rate, 1)}</td></tr>`).join("");
+  const checks = Object.entries(sim.world_checks.checks);
+  const passed = checks.filter(([, ok]) => ok).length;
+  $("#sim").innerHTML = `<div class="fade">
+    <div class="kpis">
+      <div><span class="small muted">CODSense profit</span><b>${lakh(P.codsense.profit)}</b><span class="small">${P.codsense.profit >= ship ? "+" : "−"}${Math.abs(Math.round((P.codsense.profit / ship - 1) * 100))}% vs shipping all COD</span></div>
+      <div><span class="small muted">Parcels returned</span><b class="red">${pct(P.codsense.rto_rate, 1)}</b><span class="small">vs ${pct(P.ship.rto_rate, 1)} shipping all COD</span></div>
+      <div><span class="small muted">Risk estimate error</span><b>${(sim.calibration.mean_abs_error * 100).toFixed(1)} pts</b><span class="small">average gap to true risk, unseen orders</span></div>
+    </div>
+    <h3>Cumulative profit over ${sim.orders.toLocaleString("en-IN")} orders</h3>
+    <div id="chart" class="chart-box" style="margin-top:8px"></div>
+    <details style="margin-top:8px"><summary>Show chart as a table</summary>${curveTable(sim.curve, ["codsense", bestFixed, "ship"])}</details>
+    <div class="table-scroll" style="margin-top:16px"><table>
+      <thead><tr><th>Policy</th><th class="n">Profit</th><th class="n">vs ship-all</th><th class="n">Returned</th><th class="n">Cancelled</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <p class="hint" style="margin-top:12px">Same simulated buyers for every policy. Simulated world checks: ${passed}/${checks.length} pass (${checks.map(([k]) => esc(k)).join("; ")}).
+      ${sim.calibration.interval_coverage ? `The 90% range contained the true risk for ${pct(sim.calibration.interval_coverage)} of unseen orders.` : ""}</p>
+  </div>`;
+  drawChart($("#chart"), sim.curve, [
+    { key: "codsense", name: "CODSense", color: "var(--series-1)" },
+    { key: "ship", name: "Ship all COD", color: "var(--series-2)", dash: "6 4" },
+    { key: bestFixed, name: NAMES[bestFixed], color: "var(--series-3)" },
+  ]);
+  renderFair(sim.by_tier);
+}
+
+function curveTable(curve, keys) {
+  const step = Math.ceil(curve.length / 10);
+  const rows = curve.filter((_, i) => i % step === step - 1 || i === curve.length - 1)
+    .map((r) => `<tr><td class="n">${r.orders.toLocaleString("en-IN")}</td>${keys.map((k) => `<td class="n">${lakh(r[k])}</td>`).join("")}</tr>`).join("");
+  return `<div class="table-scroll"><table><thead><tr><th class="n">Orders</th>${keys.map((k) => `<th class="n">${NAMES[k]}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function drawChart(box, curve, series) {
+  const W = Math.max(320, box.clientWidth), H = 300, m = { l: 56, r: W < 560 ? 12 : 150, t: 12, b: 32 };
+  const xs = curve.map((r) => r.orders), maxX = xs[xs.length - 1];
+  const vals = curve.flatMap((r) => series.map((s) => r[s.key]));
+  const lo = Math.min(0, ...vals), hi = Math.max(...vals);
+  const step = niceStep((hi - lo) / 4), y0 = Math.floor(lo / step) * step, y1 = Math.ceil(hi / step) * step;
+  const X = (v) => m.l + (v / maxX) * (W - m.l - m.r), Y = (v) => m.t + (1 - (v - y0) / (y1 - y0)) * (H - m.t - m.b);
+  let grid = "";
+  for (let v = y0; v <= y1 + 1e-6; v += step) grid += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)" stroke-width="1"/><text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end">${lakh(v)}</text>`;
+  const xt = [0, 0.5, 1].map((f) => Math.round(maxX * f)).map((v) => `<text x="${X(v)}" y="${H - 8}" text-anchor="${v ? (v === maxX ? "end" : "middle") : "start"}">${v.toLocaleString("en-IN")} orders</text>`).join("");
+  const lines = series.map((s) => `<path d="${curve.map((r, i) => (i ? "L" : "M") + X(r.orders).toFixed(1) + " " + Y(r[s.key]).toFixed(1)).join("")}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""}/>`).join("");
+  // direct labels at line ends, nudged apart so they never collide
+  const last = curve[curve.length - 1];
+  const ends = series.map((s) => ({ s, y: Y(last[s.key]) })).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 30);
+  const labels = W < 560 ? "" : ends.map(({ s, y }) => `<text class="lbl" x="${W - m.r + 10}" y="${y - 2}">${esc(s.name.replace("Always c", "C").replace("Always a", "A").replace("Always o", "O"))}</text><text x="${W - m.r + 10}" y="${y + 13}">${lakh(last[s.key])}</text>`).join("");
+  box.innerHTML = `<ul class="legend">${series.map((s) => `<li><i style="background:${s.color}"></i>${esc(s.name)}</li>`).join("")}</ul>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative profit: ${series.map((s) => `${s.name} ${lakh(last[s.key])}`).join(", ")}">
+      ${grid}${xt}${lines}${labels}
+      <g id="hover" style="display:none"><line y1="${m.t}" y2="${H - m.b}" stroke="var(--grey)" stroke-width="1"/>${series.map((s) => `<circle r="5" fill="${s.color}" stroke="var(--paper)" stroke-width="2"/>`).join("")}</g>
+      <rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent"/>
+    </svg><div class="tip" aria-hidden="true"></div>`;
+  const svg = $("svg", box), g = $("#hover", box), tip = $(".tip", box), rect = $("rect", box);
+  rect.addEventListener("pointermove", (e) => {
+    const pt = svg.getBoundingClientRect(), sx = W / pt.width, x = (e.clientX - pt.left) * sx;
+    const idx = curve.reduce((b, r, j) => (Math.abs(X(r.orders) - x) < Math.abs(X(curve[b].orders) - x) ? j : b), 0);
+    const r = curve[idx], px = X(r.orders);
+    g.style.display = "";
+    $("line", g).setAttribute("x1", px); $("line", g).setAttribute("x2", px);
+    g.querySelectorAll("circle").forEach((c, k) => { c.setAttribute("cx", px); c.setAttribute("cy", Y(r[series[k].key])); });
+    tip.innerHTML = `<div><b>${r.orders.toLocaleString("en-IN")} orders</b></div>` + series.map((s) => `<div><span><i style="display:inline-block;width:10px;height:3px;vertical-align:middle;margin-right:6px;background:${s.color}"></i>${esc(s.name)}</span><b>${lakh(r[s.key])}</b></div>`).join("");
+    const left = px / sx, flip = left > pt.width * 0.6;
+    tip.style.left = flip ? "" : left + 16 + "px"; tip.style.right = flip ? pt.width - left + 16 + "px" : "";
+    tip.style.top = "40px"; tip.classList.add("on");
+  });
+  rect.addEventListener("pointerleave", () => { g.style.display = "none"; tip.classList.remove("on"); });
+}
+function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= raw); }
+
+function renderFair(t) {
+  const C = t.codsense, S = t.ship;
+  const share = (r, a) => pct(r.actions[a] / Math.max(1, r.orders));
+  const rows = [1, 2, 3].map((k) => `<tr><td>Tier ${k}${k === 1 ? " (metro)" : ""}</td><td class="n">${C[k].orders.toLocaleString("en-IN")}</td>
+    <td class="n">${share(C[k], "ship")}</td><td class="n">${share(C[k], "confirm")}</td><td class="n">${share(C[k], "prepaid_discount")}</td><td class="n">${share(C[k], "partial_cod")}</td>
+    <td class="n">${pct(C[k].cancel_rate, 1)}</td><td class="n red">${pct(C[k].rto_rate, 1)}</td><td class="n red">${pct(S[k].rto_rate, 1)}</td>
+    <td class="n">${inr(C[k].profit / Math.max(1, C[k].orders))}</td><td class="n">${inr(S[k].profit / Math.max(1, S[k].orders))}</td></tr>`).join("");
+  const blocked = [1, 2, 3].every((k) => C[k].orders > 0);
+  $("#fair").innerHTML = `<div class="fade">
+    <div class="table-scroll"><table>
+      <thead><tr><th>City tier</th><th class="n">COD orders</th><th class="n">Ship as COD</th><th class="n">Confirm</th><th class="n">Discount</th><th class="n">Advance</th>
+      <th class="n">Cancelled</th><th class="n">Returned</th><th class="n">Returned, ship-all</th><th class="n">Profit / order</th><th class="n">Ship-all / order</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <p class="note" style="margin-top:16px">${blocked ? "No tier is blocked from COD. " : ""}Higher-risk tiers are asked for more (confirmation or an advance), and some of those buyers walk away: that is the cancelled column, counted as lost sales in every profit figure.</p>
+  </div>`;
+}
+
+async function randomOrder() {
+  await busy($("#random"), "Loading…", async () => {
+    const s = await api("/sample?seed=" + Math.floor(Math.random() * 1e9));
+    const f = $("#order");
+    f.value.value = s.value; f.pincode.value = s.pincode; f.address.value = s.address; f.tier.value = s.tier;
+    f.querySelector(`[name=payment][value=${s.payment}]`).checked = true;
+    f.querySelector(`[name=buyer][value=${s.buyer}]`).checked = true;
+  });
+  await decide();
+}
+
+async function reset() {
+  const r = await api("/reset", {});
+  fillCosts(r.costs);
+  $("#live-count").textContent = "0";
+  $("#change").innerHTML = "";
+  await decide();
+}
+
+$("#order").addEventListener("submit", (e) => { e.preventDefault(); decide(); });
+$("#random").addEventListener("click", randomOrder);
+$("#history").addEventListener("click", loadHistory);
+$("#whatif").addEventListener("submit", runSim);
+$("#reset").addEventListener("click", reset);
+$("#apply").addEventListener("click", async () => {
+  try { await api("/costs", costs(), "PUT"); $("#apply-note").textContent = "Live decisions now use these costs."; if (state.order) decide(); }
+  catch (e) { $("#apply-note").textContent = e.message; }
+});
+let resizeTimer;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state.lastSim && renderSim(state.lastSim), 150); });
+
+(async () => {
+  fillCosts(await api("/costs"));
+  await decide();
+  await runSim();
+})();
+</script>
+</body>
+</html>

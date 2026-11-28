@@ -1,15 +1,17 @@
 """CODSense API. Run: .venv/Scripts/uvicorn app:app --reload   then open http://127.0.0.1:8000/docs"""
 import itertools
 import os
+import random
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import address
 import synth
-from engine import Engine, Order
+from engine import Costs, Engine, Order
 
 env = Path(__file__).with_name(".env")  # OPENAI_API_KEY, OPENAI_MODEL, DATA_GOV_IN_KEY
 if env.exists():
@@ -70,7 +72,7 @@ def outcome(o: OutcomeIn):
         raise HTTPException(404, "Unknown order_id")
     order, decision = decisions[o.order_id]
     state["engine"].learn(order, decision["action"], o.accepted, o.returned, o.address_fixed)
-    return {"learned": True, "risk_now": state["engine"].risk(order, "cod")}
+    return {"learned": True, "live_outcomes": len(state["engine"].history), "now": state["engine"].decide(order)}
 
 
 @app.get("/pincode/{pincode}")
@@ -84,19 +86,75 @@ def pincode(pincode: str):
     return place
 
 
-@app.get("/simulate")
-def simulate(orders: int = Query(3000, ge=100, le=20_000), seed: int = 1, train_live: bool = False):
-    """Run synthetic orders through CODSense and fixed policies. train_live=true loads what it learned into the live engine."""
-    result = synth.simulate(orders, seed)
+class CostsIn(BaseModel):
+    margin: float = Field(0.30, ge=0, le=0.95)
+    shipping: float = Field(70, ge=0, le=1000)
+    rto_loss: float = Field(350, ge=0, le=5000)
+    discount_pct: float = Field(0.05, ge=0, le=0.5)
+    advance_pct: float = Field(0.10, ge=0, le=1)
+    confirm_cost: float = Field(3, ge=0, le=100)
+
+
+class SimulateIn(BaseModel):
+    orders: int = Field(3000, ge=100, le=20_000)
+    seed: int = 1
+    costs: CostsIn = CostsIn()
+    train_live: bool = Field(False, description="Load what the run learned into the live engine")
+
+
+@app.post("/simulate")
+def simulate(s: SimulateIn):
+    """Synthetic orders through CODSense and fixed policies on the same buyers, with the seller's costs."""
+    result = synth.simulate(s.orders, s.seed, Costs(**s.costs.model_dump()))
     engine = result.pop("engine")
     engine.refit()
-    if train_live:
+    if s.train_live:
+        engine.rng = random.Random(7)
         state["engine"] = engine
-    return result | {"world_checks": synth.check_world(), "calibration": synth.calibration(engine)}
+    return result | {"world_checks": synth.check_world(), "calibration": synth.calibration(engine),
+                     "live_outcomes": len(state["engine"].history)}
+
+
+@app.get("/costs")
+def get_costs():
+    return {k: getattr(state["engine"].costs, k) for k in CostsIn.model_fields}
+
+
+@app.put("/costs")
+def put_costs(c: CostsIn):
+    """Apply a rule tried in the simulator to live decisions."""
+    for k, v in c.model_dump().items():
+        setattr(state["engine"].costs, k, v)
+    return get_costs()
+
+
+@app.get("/sample")
+def sample(seed: int | None = None):
+    """A random order from the synthetic generator, with a realistic address for its tier."""
+    rng = random.Random(seed)
+    o = next(synth.make_orders(1, rng.randrange(10**9)))
+    pin, text = rng.choice(SAMPLE_ADDRESSES[o.tier][o.address])
+    return {"value": o.value, "payment": o.payment, "buyer": o.buyer, "tier": o.tier, "pincode": pin, "address": text}
+
+
+SAMPLE_ADDRESSES = {  # illustrative addresses, not real customers
+    1: {"complete": [("400053", "Flat 304, Sea Breeze CHS, near Infiniti Mall, Andheri West, Mumbai"),
+                     ("560034", "No. 12, 3rd Cross, opposite BDA Complex, Koramangala, Bengaluru")],
+        "incomplete": [("110092", "Laxmi Nagar, Delhi"), ("600017", "T Nagar, Chennai")]},
+    2: {"complete": [("302017", "Plot 45, Malviya Nagar, behind Gaurav Tower, Jaipur"),
+                     ("226010", "House 7, Vipul Khand 2, near Patrakarpuram Chauraha, Gomti Nagar, Lucknow")],
+        "incomplete": [("452001", "Rajwada, Indore"), ("641012", "Gandhipuram, Coimbatore")]},
+    3: {"complete": [("845305", "House 22, Ward 4, Station Road, near Hanuman Mandir, Raxaul"),
+                     ("509001", "H.No 3-41, Kothapet, opposite Govt School, Mahabubnagar")],
+        "incomplete": [("845305", "Raxaul Bazar"), ("763002", "Main Road, Sunabeda")]},
+}
 
 
 @app.post("/reset")
 def reset():
     state["engine"] = Engine(seed=7)
     decisions.clear()
-    return {"reset": True}
+    return {"reset": True, "costs": get_costs()}
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).with_name("static"), html=True), name="static")
