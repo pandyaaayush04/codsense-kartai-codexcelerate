@@ -497,11 +497,18 @@ function renderDecision(d) {
       <div class="eyebrow">Address check</div>
       <ul class="chips" aria-label="Missing">${[...a.missing, ...a.problems].map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
       ${a.message ? `<p class="small" style="margin-top:12px">WhatsApp message to the buyer <span class="muted">· ${a.message_source === "llm" ? "written by the AI model" : "template, AI model unavailable right now"}</span></p>
-      <p class="bubble" lang="${esc(state.order?.lang || "en")}">${esc(a.message)}</p>` : ""}
+      <p class="bubble" lang="${esc(state.order?.lang || "en")}">${esc(a.message)}</p>
+      <form id="reply-form" style="margin-top:16px;display:grid;gap:8px">
+        <label for="reply-text" style="margin:0">Buyer's reply on WhatsApp</label>
+        <textarea id="reply-text" maxlength="500" placeholder="Paste what the buyer sent back, in any language"></textarea>
+        <div class="actions"><button type="submit">Read reply with AI</button><button type="button" class="link" id="sample-reply">Use a sample reply</button></div>
+        <p class="hint" id="reply-note" role="status"></p>
+      </form>` : ""}
     </div>` : a ? `<div><div class="eyebrow">Address check</div><p class="small" style="margin-top:4px">Address has a house number and a landmark.</p></div>` : "";
   $("#decision").innerHTML = `<article class="docket fade" aria-label="Recommendation">
     <div class="hd"><span>ORDER #${d.order_id} · ${inr(o.value)} · ${o.payment.toUpperCase()} · ${o.buyer} buyer</span><span>${place}</span></div>
     ${d.pincode_error ? `<div class="note warn">${esc(d.pincode_error)}.</div>` : ""}
+    ${d.reply ? replyBlock(d) : ""}
     <div class="d-cols"><div class="d-col">
     <div class="rec">
       <div class="eyebrow">Recommendation</div>
@@ -522,6 +529,11 @@ function renderDecision(d) {
     </div></div>
   </article>`;
   $("#outcome-form")?.addEventListener("submit", recordOutcome);
+  $("#reply-form")?.addEventListener("submit", sendReply);
+  $("#sample-reply")?.addEventListener("click", () => {
+    $("#reply-text").value = "Ghar no 22, Hanuman Mandir ke paas, Station Road";
+    $("#reply-text").focus();
+  });
 }
 
 function seg(name, legend, opts) {
@@ -539,6 +551,31 @@ function outcomeForm(d) {
     <div class="actions"><button type="submit">Record result</button></div>
     <p class="hint" id="outcome-note" role="status"></p>
   </form>`;
+}
+
+const FIELD_NAMES = { house: "House", street: "Street", landmark: "Landmark", city: "City", pincode: "Pincode" };
+
+function replyBlock(d) {
+  const r = d.reply;
+  const fields = Object.entries(r.fields).map(([k, v]) => `<li><span class="muted">${FIELD_NAMES[k]}</span> ${esc(v)}</li>`).join("");
+  return `<div class="note">
+    <div class="eyebrow">Updated from the buyer's reply · ${r.source === "llm" ? "read by the AI model" : "checked by rules, AI model unavailable"}</div>
+    ${fields ? `<ul class="reasons" aria-label="What the AI read from the reply">${fields}</ul>` : ""}
+    <p class="small" style="margin-top:8px">Address now: ${esc(r.full_address)} <span class="muted">(${d.address_check.status === "complete" ? "complete" : "still missing " + esc(d.address_check.missing.join(", ") || "details")})</span></p>
+    <p class="small" style="margin-top:4px">Return risk <b class="num red">${pct(r.before.risk)} → ${pct(d.risk.risk)}</b> · expected profit <b class="num">${inr(r.before.expected_profit)} → ${inr(d.expected_profit)}</b></p>
+  </div>`;
+}
+
+async function sendReply(ev) {
+  ev.preventDefault();
+  const text = $("#reply-text").value.trim(), note = $("#reply-note");
+  if (!text) { note.textContent = "Paste the buyer's reply first."; $("#reply-text").focus(); return; }
+  await busy(ev.target.querySelector("button[type=submit]"), "Reading…", async () => {
+    try {
+      state.decision = await api("/reply", { order_id: state.decision.order_id, text });
+      renderDecision(state.decision);
+    } catch (e) { note.textContent = e.message; }
+  });
 }
 
 async function recordOutcome(ev) {

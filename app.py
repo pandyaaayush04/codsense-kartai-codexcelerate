@@ -2,6 +2,7 @@
 import itertools
 import os
 import random
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -22,7 +23,7 @@ if env.exists():
 
 app = FastAPI(title="CODSense", description="Recommends what to do with each COD order and shows the money behind it.")
 state = {"engine": Engine(seed=7)}
-decisions = {}  # order_id -> (order, decision); ponytail: in memory, lost on restart
+decisions = {}  # order_id -> (order, decision, context); ponytail: in memory, lost on restart
 ids = itertools.count(1)
 
 
@@ -61,16 +62,48 @@ def decide(o: OrderIn):
     if addr and decision["ask_address"]:
         addr["message"], addr["message_source"] = address.buyer_message(o.address, addr["missing"] + addr["problems"], o.lang)
     order_id = next(ids)
-    decisions[order_id] = (order, decision)
+    decisions[order_id] = (order, decision, {"address": o.address, "pincode": checked_pin, "place": place,
+                                             "pin_error": pin_error})
+    return payload(order_id, order, place, pin_error, addr, decision)
+
+
+def payload(order_id, order, place, pin_error, addr, decision):
     return {"order_id": order_id, "order": order.__dict__ | {"value_band": order.value_band}, "pincode": place,
             "pincode_error": pin_error, "address_check": addr, **decision}
+
+
+class ReplyIn(BaseModel):
+    order_id: int
+    text: str = Field(min_length=1, max_length=500, description="The buyer's WhatsApp reply, any language")
+
+
+@app.post("/reply")
+def reply(r: ReplyIn):
+    """Read the buyer's reply with the LLM, re-check the address with the rules, and decide again."""
+    if r.order_id not in decisions:
+        raise HTTPException(404, "Unknown order_id")
+    order, before, ctx = decisions[r.order_id]
+    fields, full, source = address.parse_reply(ctx["address"], r.text)
+    pin, place = ctx["pincode"], ctx["place"]
+    if fields.get("pincode") and fields["pincode"] != pin:
+        pin, place = fields["pincode"], address.lookup(fields["pincode"])
+    addr = address.check(full, pin, place)
+    engine = state["engine"]
+    if order.address == "incomplete":  # the buyer answered the address request: learn whether it fixed it
+        engine.learn(order, "ship", address_fixed=addr["status"] == "complete")
+    order = replace(order, address=addr["status"], tier=place["tier"] if place else order.tier)
+    decision = engine.decide(order)
+    decisions[r.order_id] = (order, decision, ctx | {"address": full, "pincode": pin, "place": place})
+    return payload(r.order_id, order, place, ctx["pin_error"], addr, decision) | {"reply": {
+        "fields": fields, "full_address": full, "source": source,
+        "before": {"risk": before["risk"]["risk"], "label": before["label"], "expected_profit": before["expected_profit"]}}}
 
 
 @app.post("/outcome")
 def outcome(o: OutcomeIn):
     if o.order_id not in decisions:
         raise HTTPException(404, "Unknown order_id")
-    order, decision = decisions[o.order_id]
+    order, decision, _ = decisions[o.order_id]
     state["engine"].learn(order, decision["action"], o.accepted, o.returned, o.address_fixed)
     return {"learned": True, "live_outcomes": len(state["engine"].history), "now": state["engine"].decide(order)}
 
