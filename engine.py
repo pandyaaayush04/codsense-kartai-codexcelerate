@@ -170,15 +170,20 @@ class Engine:
         adv = max(advance_ev, key=advance_ev.get)
         a_disc = rate("prepaid_discount")
         extra = c.message_cost if fix else 0
-        options = {  # declined confirmation or advance = order cancelled before dispatch, profit 0
+        q = rate("confirm")
+        # real money per option; a declined confirmation or advance cancels the order (no sale, no loss)
+        options = {
             "ship": ship,
-            "confirm": (q := rate("confirm")) * ev("cod_confirmed") - walk(q) - c.confirm_cost,
+            "confirm": q * ev("cod_confirmed") - c.confirm_cost,
             "prepaid_discount": a_disc * ev("prepaid", d) + (1 - a_disc) * ship - c.message_cost,
-            "partial_cod": advance_ev[adv] - c.message_cost,
+            "partial_cod": accept_adv[adv] * ev("partial", adv=min(adv, v)) - c.message_cost,
         }
+        lost = {"ship": 0.0, "confirm": 1 - q, "prepaid_discount": 0.0, "partial_cod": 1 - accept_adv[adv]}
+        # ranking also counts the future orders lost when a buyer walks away; shown amounts stay real money
+        score = {a: options[a] - lost[a] * c.lost_buyer for a in options}
         labels = {"ship": "Ship as COD", "confirm": "Confirm on WhatsApp before dispatch",
                   "prepaid_discount": f"Offer ₹{d} off to pay online", "partial_cod": f"Ask ₹{adv} advance (partial COD)"}
-        ranked = sorted(options, key=options.get, reverse=True)
+        ranked = sorted(score, key=score.get, reverse=True)
         best, suffix = ranked[0], " + ask for missing address details" if fix else ""
         p = est["risk"]
         as_is = (1 - p) * c.gain(v, "cod") - p * c.loss(v, "cod")
@@ -190,8 +195,8 @@ class Engine:
             "label": labels[best] + suffix,
             "expected_profit": round(options[best] - extra, 2),
             "as_is_profit": round(as_is, 2),
-            "options": [{"action": a, "label": labels[a] + suffix, "expected_profit": round(options[a] - extra, 2)}
-                        for a in ranked],
+            "options": [{"action": a, "label": labels[a] + suffix, "expected_profit": round(options[a] - extra, 2),
+                         "buyers_lost": round(lost[a], 3)} for a in ranked],
             "why": f"Return risk {p:.0%} (90% range {est['low']:.0%}-{est['high']:.0%}). "
                    f"{labels[best]}{suffix} has the highest expected profit: "
                    f"{rupees(options[best] - extra)} per order vs {rupees(as_is)} shipping as COD without asking.",

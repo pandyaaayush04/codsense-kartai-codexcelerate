@@ -518,7 +518,7 @@ function renderDecision(d) {
   const o = d.order, pin = d.pincode, a = d.address_check;
   const place = pin ? `${esc(pin.district)}, ${esc(pin.state)} · tier ${pin.tier}` : `tier ${o.tier}${d.pincode_error ? " (assumed)" : ""}`;
   const best = d.options[0];
-  const options = d.options.map((x, i) => `<tr class="${i ? "" : "best"}"><td>${esc(x.label)}${i ? "" : '<span class="tag">Best</span>'}</td><td class="n">${inr(x.expected_profit)}</td></tr>`).join("");
+  const options = d.options.map((x, i) => `<tr class="${i ? "" : "best"}"><td>${esc(x.label)}${i ? "" : '<span class="tag">Best</span>'}</td><td class="n">${x.buyers_lost ? pct(x.buyers_lost) : "—"}</td><td class="n">${inr(x.expected_profit)}</td></tr>`).join("");
   const addr = a && a.status === "incomplete" ? `<div>
       <div class="eyebrow">Address check</div>
       <ul class="chips" aria-label="Missing">${[...a.missing, ...a.problems].map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
@@ -549,8 +549,8 @@ function renderDecision(d) {
     ${addr}
     </div><div class="d-col">
     ${options ? `<div><div class="eyebrow">Every option, expected profit per order</div>
-      <div class="table-scroll"><table style="margin-top:8px"><thead><tr><th>Option</th><th class="n">Expected</th></tr></thead><tbody>${options}</tbody></table></div>
-      <p class="hint">Includes your costs, the chance the buyer says yes, and cancelled orders when they don't. You can override: pick any option.</p></div>` : ""}
+      <div class="table-scroll"><table style="margin-top:8px"><thead><tr><th>Option</th><th class="n">Buyers lost</th><th class="n">Expected</th></tr></thead><tbody>${options}</tbody></table></div>
+      <p class="hint">Expected profit is real money: your costs, the chance the buyer says yes, and no sale when they say no. Buyers lost: share who walk away from a confirmation or advance. Options are ranked by expected profit minus ₹${state.lostBuyer ?? 60} for each lost buyer (step 4). You can override: pick any option.</p></div>` : ""}
     ${d.options.length ? `<div>
       <div class="eyebrow">After dispatch</div>
       <p class="small" style="margin-top:4px">If the courier can't deliver, CODSense updates the risk and suggests the next step.</p>
@@ -648,6 +648,7 @@ function costs() {
   return c;
 }
 function fillCosts(c) {
+  state.lostBuyer = c.lost_buyer;
   document.querySelectorAll("#whatif [data-k]").forEach((i) => { i.value = +(c[i.dataset.k] * Number(i.dataset.scale || 1)).toFixed(2); });
 }
 
@@ -912,7 +913,7 @@ $("#history").addEventListener("click", loadHistory);
 $("#whatif").addEventListener("submit", runSim);
 $("#reset").addEventListener("click", reset);
 $("#apply").addEventListener("click", async () => {
-  try { await api("/costs", costs(), "PUT"); $("#apply-note").textContent = "Live decisions now use these costs."; if (state.order) decide(); }
+  try { state.lostBuyer = (await api("/costs", costs(), "PUT")).lost_buyer; $("#apply-note").textContent = "Live decisions now use these costs."; if (state.order) decide(); }
   catch (e) { $("#apply-note").textContent = e.message; }
 });
 let resizeTimer;
