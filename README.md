@@ -1,66 +1,79 @@
 # CODSense
 
-COD return-risk decision engine for small sellers. Code to Cart Buildathon (KartAI x CodeXcelerate), Team SoloNaut.
+**Tells a small online seller what to do with every cash-on-delivery order, and shows the money behind the decision.**
 
-For every cash-on-delivery order, CODSense estimates the chance it comes back (RTO), compares the expected profit of
-each action (ship as COD, confirm on WhatsApp, prepaid discount, partial COD, plus asking for missing address details),
-and recommends the best one with the reasons and the rupee impact. Every delivery result updates the model.
+Live demo: **https://codsense.onrender.com** (free server: the first visit after a quiet spell takes about a minute to wake up)
 
-## Run
+Code to Cart Buildathon (KartAI x CodeXcelerate) · Team SoloNaut
+
+## The problem
+
+- **COD orders come back far more often than prepaid ones:** about 37.5% against 5.3% (ClickPost, FY2026). Meesho's IPO filings show about 1 in 4 COD orders is not delivered.
+- **Every return costs real money:** about ₹350 on a ₹1,200 order. A seller shipping 1,000 COD orders a month loses ₹45,000 to ₹1 lakh every month.
+- **Small sellers have no data to fight it.** Big platforms train risk scores on billions of orders. A new seller has none, so the usual answer is to switch off COD for whole pincodes, which shuts out honest buyers in smaller towns.
+
+## Main modules
+
+### 1. Decision for every COD order
+
+The return risk with its range and the reasons behind it, every option priced with the seller's own costs, and the most profitable recommendation. The seller can always pick a different option.
+
+![Decision card: a ₹1,450 COD order from a tier-3 town with an incomplete address, 74% return risk with reasons, every option priced, and the recommendation to ask a ₹49 advance plus the missing address details](docs/screenshots/1-decision.png)
+
+### 2. AI address check with the buyer
+
+Pincode checked against the India Post directory. Gemini writes the WhatsApp message asking for what is missing (Hindi or English), reads the buyer's reply (here in Hinglish), and answers back with the next step. Return risk drops from 74% to 34%.
+
+![The buyer's reply read by the AI: house, street and landmark extracted, return risk falling from 74% to 34%, and the AI-written reply asking for the ₹49 advance](docs/screenshots/2-buyer-reply.png)
+
+### 3. A whole day's orders at once
+
+Upload a CSV: a recommendation for every order, riskiest first, and the extra profit for the file. Try it with [the sample file](static/sample_orders.csv).
+
+![CSV upload: 25 orders, expected profit ₹2,959 with CODSense against ₹1,911 shipping all as COD, and a table of recommendations sorted by risk](docs/screenshots/3-csv-upload.png)
+
+### 4. Results against fixed rules
+
+On 3,000 simulated orders, CODSense makes 40% more profit than shipping everything as COD and 7.8% more than the best fixed rule ("always confirm"), while the share of parcels coming back falls from 19.9% to 9.2%. The seller can change any cost and see the result before using it.
+
+![Cumulative profit over 3,000 orders: CODSense ₹4.40 lakh against ₹4.09 lakh for always-confirm and ₹3.15 lakh for shipping everything as COD, with the policy table](docs/screenshots/4-results.png)
+
+Also in the app: a warning after a failed delivery attempt (Bayes' theorem, with the next step priced), a calibration check of the risk numbers, and a fairness report by city tier. No tier is ever blocked from COD.
+
+## How it works
+
+1. **Read the order:** value, COD or prepaid, new or repeat buyer, pincode.
+2. **Check the address:** India Post pincode rules first, then the LLM for the conversation with the buyer.
+3. **Estimate the risk:** a Bayesian model (Gamma-Poisson) that starts from published industry rates, so it works from the first order, and updates with every delivery result.
+4. **Compare actions:** ship as COD, confirm on WhatsApp, prepaid discount, or an advance of ₹49, ₹99 or ₹149, each priced by expected profit, including buyers who walk away.
+5. **Recommend and learn:** Thompson sampling learns which nudge and which advance each city tier accepts.
+
+## Data
+
+| Used | For |
+|---|---|
+| ClickPost RTO statistics, FY2026 | Starting risk rates, the city-tier effect, cost of a return, failed-attempt evidence, checks on the simulator |
+| Meesho IPO filings | The starting COD return rate |
+| India Post All India Pincode Directory (data.gov.in, GODL-India) | 19,586 pincodes with district, state and city tier, stored locally |
+
+**Not used:** real order-level delivery outcomes, because no public dataset exists for India and the platforms keep theirs private. So every delivery outcome in the demo is simulated from the published numbers, and the simulator is checked against them first. The results show the method working, not real-world accuracy; that needs a pilot with a real seller.
+
+## Run it locally
 
 ```
 python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt     # macOS/Linux: .venv/bin/pip
-cp .env.example .env                              # add GEMINI_API_KEY for AI-written buyer messages (optional)
+cp .env.example .env                              # add GEMINI_API_KEY for AI messages (optional)
 .venv/Scripts/uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000 for the seller console, or /docs for the API. Self-check: `.venv/Scripts/python test_engine.py`. Simulation report: `python synth.py`.
+Open http://127.0.0.1:8000 for the seller console, or `/docs` for the API. Self-check: `.venv/Scripts/python test_engine.py`.
 
-| Endpoint | What it does |
+**Stack:** Python, FastAPI, plain HTML/CSS/JS, Gemini, deployed on Render.
+
+| File | What it holds |
 |---|---|
-| `POST /decide` | Risk, range, reasons, every option's expected profit, the recommendation, address check and buyer message |
-| `POST /batch` | A whole day's orders as CSV (`order_id, value, payment, buyer, pincode, address`, up to 500): a recommendation per order, riskiest first, and the extra profit for the file. Sample: `static/sample_orders.csv` |
-| `POST /reply` | The buyer's WhatsApp reply (any language): Gemini extracts house, street, landmark, city, pincode; rules re-check it; the order is decided again; Gemini writes the reply back (address confirmed plus the next step, or what is still missing) |
-| `POST /attempt` | The courier reports a failed delivery attempt: Bayes' theorem updates the risk and the next step is priced |
-| `POST /outcome` | Feed back what happened (accepted? delivered or returned?), the model updates |
-| `GET /simulate` | Synthetic orders through CODSense and fixed policies, with calibration checks |
-| `GET /pincode/{pin}` | India Post directory lookup with city tier |
-
-## How it works
-
-- **Risk** (`engine.py`): risk = mode base x tier effect x buyer effect x address effect x value effect. Each term is a
-  Gamma-Poisson posterior seeded from published rates, so the engine is useful from the first order and every outcome
-  updates every term. A rare combination borrows from each factor's overall effect. The 90% range narrows with data.
-- **Decision**: expected profit of each action from the seller's own costs (all editable). Declined confirmations and
-  advances count as cancelled orders, so lost sales are priced in. Nudge acceptance rates are learned per city tier
-  (Thompson sampling in the simulator).
-- **Pincodes** (`data/pincodes.csv`): one row per pincode with district, state and whether any office delivers,
-  built from the full India Post directory by `build_pincodes.py` (needs a free data.gov.in key). Lookups are local,
-  so the app works without that API. City tier follows the HRA city classes by district (approximate).
-- **Advance amount**: for partial COD, CODSense chooses between ₹49, ₹99 and ₹149 and learns per city tier how
-  often buyers accept each (Thompson sampling). A seller-editable "cost of a lost buyer" prices the future orders lost
-  when a buyer walks away, so it does not trade fairness away for a few rupees.
-- **After dispatch**: a failed delivery attempt updates the risk with Bayes' theorem (97% of RTOs start with a failed
-  attempt, ClickPost; 12% of delivered parcels assumed); 3 or more attempts use ClickPost's 88.5%. Follow-ups (retry,
-  call, WhatsApp for a location pin) are priced like any other action.
-- **Calibration**: the simulator reports predicted vs true risk in 10 bands, before and after learning, shown as a
-  reliability diagram.
-- **Address** (`address.py`): pincode rules first (India Post directory), then an LLM writes the WhatsApp message asking
-  the buyer for the missing details in Hindi or English, and later reads the buyer's reply into structured fields.
-  Falls back to a template and plain rules without an API key.
-
-## Real vs simulated
-
-Real: the published rates below, the India Post pincode directory, the cost model. Simulated: every order outcome.
-Courier delivery data is not public, so `synth.py` generates orders from published ranges and checks that the
-simulated world reproduces them before using it. Results show the mechanism working, not real-world accuracy.
-
-## Sources
-
-- ClickPost RTO statistics, FY2026 D2C network: COD 37.51% vs prepaid 5.28%; tier-3 12.0% vs metro 6.6%; loaded cost
-  of one RTO on a ₹1,200 order ₹350 (₹285-490); address failure 18-26% of RTOs.
-- Meesho IPO filings: ~1 in 4 COD orders undelivered.
-- Shipmozo RTO guide: direct loss ₹150-300 per failed order.
-- India Post All India Pincode Directory, data.gov.in, Government Open Data License - India.
-- Values marked `[A]` in the code are our assumptions and are editable.
+| `engine.py` | Risk model, decision rule and learning |
+| `address.py` | Pincode lookup, address rules and the Gemini conversation |
+| `app.py` | The API and CSV upload |
+| `static/index.html` | The seller console |
