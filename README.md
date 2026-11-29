@@ -30,7 +30,7 @@ Pincode checked against the India Post directory. Gemini writes the WhatsApp mes
 
 Upload a CSV: a recommendation for every order, riskiest first, and the extra profit for the file. Try it with [the sample file](static/sample_orders.csv).
 
-![CSV upload: 25 orders, expected profit ₹2,959 with CODSense against ₹1,911 shipping all as COD, and a table of recommendations sorted by risk](docs/screenshots/3-csv-upload.png)
+![CSV upload: 25 orders, expected profit ₹3,124 with CODSense against ₹1,911 shipping all as COD, and a table of recommendations sorted by risk](docs/screenshots/3-csv-upload.png)
 
 ### 4. Results against fixed rules
 
