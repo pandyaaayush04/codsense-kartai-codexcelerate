@@ -24,9 +24,21 @@ BASE_WEIGHT, FACTOR_WEIGHT = 50, 15
 ACCEPT_PRIOR = {  # [A] Beta(yes, no): how often buyers say yes to each nudge
     "confirm": (8.5, 1.5),
     "prepaid_discount": (2.5, 7.5),
-    "partial_cod": (6.0, 4.0),
+    "partial_cod@49": (7.0, 3.0),  # smaller advance: more buyers say yes
+    "partial_cod@99": (6.0, 4.0),
+    "partial_cod@149": (5.0, 5.0),
     "address_fix": (6.0, 4.0),
 }
+# After dispatch: a failed delivery attempt is strong evidence that the parcel will come back (Bayes' theorem).
+FAILED_GIVEN_RTO = 0.97  # ClickPost: 97% of RTOs start with a failed delivery attempt
+FAILED_GIVEN_DELIVERED = 0.12  # [A] share of delivered parcels that also had a failed attempt
+RTO_AFTER_3_ATTEMPTS = 0.885  # ClickPost: 88.5% of orders with 3+ failed attempts end as RTO
+FOLLOW_UPS = {  # [A] label, cost, chance the buyer responds, risk multiplier when they do
+    "retry": ("Let the courier try again", 0, 0.0, 1.0),
+    "call": ("Call the buyer, then re-attempt", 5, 0.6, 0.5),
+    "whatsapp": ("WhatsApp for a location pin and a time slot", 1, 0.45, 0.6),
+}
+ADVANCES = (49, 99, 149)  # [A] advance amounts CODSense chooses between, learned per city tier
 NUDGE_MODE = {"confirm": "cod_confirmed", "prepaid_discount": "prepaid", "partial_cod": "partial"}
 ACTIONS = ["ship", *NUDGE_MODE]
 
@@ -56,30 +68,25 @@ class Costs:
     rto_loss: float = 350  # ClickPost loaded cost of one RTO on a ₹1,200 order (range ₹285-490)
     discount_pct: float = 0.05  # [A] prepaid discount, capped below
     discount_cap: float = 100
-    advance_pct: float = 0.10  # [A] partial-COD advance, minimum below; kept if the parcel is refused
-    advance_min: float = 99
     confirm_cost: float = 3  # [A] one WhatsApp or IVR confirmation
     message_cost: float = 1  # [A] one WhatsApp message
+    lost_buyer: float = 60  # [A] future profit lost when a buyer walks away from a confirmation or advance
 
     def discount(self, value):
         return min(self.discount_cap, round(value * self.discount_pct))
 
-    def advance(self, value):
-        return min(value, max(self.advance_min, round(value * self.advance_pct)))
-
-    def gain(self, value, mode, discount=0):
+    def gain(self, value, mode, discount=0, adv=0):
         """Profit if the parcel is delivered."""
         g = value * self.margin - self.shipping - discount
         if mode == "prepaid":
             return g - value * self.gateway_pct
-        if mode == "partial":
-            adv = self.advance(value)
+        if mode == "partial":  # adv = the partial-COD advance, paid online
             return g - max(self.cod_fee_min, (value - adv) * self.cod_fee_pct) - adv * self.gateway_pct
         return g - max(self.cod_fee_min, value * self.cod_fee_pct)
 
-    def loss(self, value, mode):
-        """Loss if the parcel comes back."""
-        return max(0, self.rto_loss - self.advance(value)) if mode == "partial" else self.rto_loss
+    def loss(self, value, mode, adv=0):
+        """Loss if the parcel comes back. A partial-COD advance is kept."""
+        return max(0, self.rto_loss - adv) if mode == "partial" else self.rto_loss
 
 
 def rupees(v):
@@ -147,22 +154,27 @@ class Engine:
                     "expected_profit": round(ev, 2), "options": [], "why": f"Prepaid order, return risk {p:.0%}."}
 
         rate = lambda nudge: self.accept_rate(nudge, order.tier, sample)
+        walk = lambda yes: (1 - yes) * c.lost_buyer  # a declined confirmation or advance loses the buyer
         fix = order.address == "incomplete"
         f = rate("address_fix") if fix else 0
         fixed = replace(order, address="complete")
 
-        def ev(mode, discount=0):
+        def ev(mode, discount=0, adv=0):
             p = (1 - f) * self.risk(order, mode)["risk"] + f * self.risk(fixed, mode)["risk"]
-            return (1 - p) * c.gain(v, mode, discount) - p * c.loss(v, mode)
+            return (1 - p) * c.gain(v, mode, discount, adv) - p * c.loss(v, mode, adv)
 
-        ship, d, adv = ev("cod"), c.discount(v), c.advance(v)
+        ship, d = ev("cod"), c.discount(v)
+        # partial COD: try each advance amount and keep the one with the highest expected profit
+        accept_adv = {a: rate(f"partial_cod@{a}") for a in ADVANCES}
+        advance_ev = {a: y * ev("partial", adv=min(a, v)) - walk(y) for a, y in accept_adv.items()}
+        adv = max(advance_ev, key=advance_ev.get)
         a_disc = rate("prepaid_discount")
         extra = c.message_cost if fix else 0
         options = {  # declined confirmation or advance = order cancelled before dispatch, profit 0
             "ship": ship,
-            "confirm": rate("confirm") * ev("cod_confirmed") - c.confirm_cost,
+            "confirm": (q := rate("confirm")) * ev("cod_confirmed") - walk(q) - c.confirm_cost,
             "prepaid_discount": a_disc * ev("prepaid", d) + (1 - a_disc) * ship - c.message_cost,
-            "partial_cod": rate("partial_cod") * ev("partial") - c.message_cost,
+            "partial_cod": advance_ev[adv] - c.message_cost,
         }
         labels = {"ship": "Ship as COD", "confirm": "Confirm on WhatsApp before dispatch",
                   "prepaid_discount": f"Offer ₹{d} off to pay online", "partial_cod": f"Ask ₹{adv} advance (partial COD)"}
@@ -174,6 +186,7 @@ class Engine:
             "risk": est,
             "action": best,
             "ask_address": fix,
+            "advance": adv,
             "label": labels[best] + suffix,
             "expected_profit": round(options[best] - extra, 2),
             "as_is_profit": round(as_is, 2),
@@ -184,14 +197,31 @@ class Engine:
                    f"{rupees(options[best] - extra)} per order vs {rupees(as_is)} shipping as COD without asking.",
         }
 
-    def learn(self, order, action, accepted=None, returned=None, address_fixed=None):
+    def after_failed_attempt(self, order, risk, attempts=1):
+        """Update the return risk after failed delivery attempts and price the follow-ups."""
+        p = FAILED_GIVEN_RTO * risk / (FAILED_GIVEN_RTO * risk + FAILED_GIVEN_DELIVERED * (1 - risk))
+        if attempts >= 3:  # repeated attempts are not independent evidence, so use the published rate instead
+            p = max(p, RTO_AFTER_3_ATTEMPTS)
+        c, v = self.costs, order.value
+        gain, loss = c.gain(v, "cod"), c.loss(v, "cod")
+        options = []
+        for key, (label, cost, reach, mult) in FOLLOW_UPS.items():
+            q = reach * p * mult + (1 - reach) * p
+            options.append({"action": key, "label": label, "risk": round(q, 4),
+                            "expected_profit": round((1 - q) * gain - q * loss - cost, 2)})
+        options.sort(key=lambda o: -o["expected_profit"])
+        return {"attempts": attempts, "risk_before": round(risk, 4), "risk_after": round(p, 4),
+                "likelihood_ratio": round(FAILED_GIVEN_RTO / FAILED_GIVEN_DELIVERED, 1), "options": options}
+
+    def learn(self, order, action, accepted=None, returned=None, address_fixed=None, advance=99):
         """Record what happened. returned=None means the order was cancelled before dispatch."""
         if order.address == "incomplete" and address_fixed is not None:
             _count(self.accepts, ("address_fix", order.tier), address_fixed)
             if address_fixed:
                 order = replace(order, address="complete")
         if action != "ship" and accepted is not None:
-            _count(self.accepts, (action, order.tier), accepted)
+            nudge = f"partial_cod@{advance}" if action == "partial_cod" else action
+            _count(self.accepts, (nudge, order.tier), accepted)
         if returned is None:
             return
         mode = NUDGE_MODE[action] if action != "ship" and accepted else order.payment

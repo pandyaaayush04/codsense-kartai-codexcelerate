@@ -7,7 +7,7 @@ import math
 import random
 from dataclasses import replace
 
-from engine import ACTIONS, NUDGE_MODE, Costs, Engine, Order
+from engine import ACTIONS, ADVANCES, NUDGE_MODE, Costs, Engine, Order
 
 TRUTH = {  # hidden from the engine and deliberately different from its priors, so learning is visible
     "mode": {"cod": 0.27, "cod_confirmed": 0.16, "partial": 0.10, "prepaid": 0.045},
@@ -18,7 +18,9 @@ TRUTH = {  # hidden from the engine and deliberately different from its priors, 
     "accept": {  # chance the buyer says yes, by tier 1, 2, 3
         "confirm": (0.85, 0.8, 0.75),
         "prepaid_discount": (0.3, 0.2, 0.1),
-        "partial_cod": (0.6, 0.5, 0.4),
+        "partial_cod@49": (0.72, 0.65, 0.6),
+        "partial_cod@99": (0.6, 0.5, 0.4),
+        "partial_cod@149": (0.5, 0.38, 0.25),
         "address_fix": (0.6, 0.55, 0.5),
     },
 }
@@ -43,7 +45,7 @@ def make_orders(n, seed=0):
         )
 
 
-def outcome(order, action, ask_address, u, costs):
+def outcome(order, action, ask_address, u, costs, advance=99):
     """What the buyer and courier do with one order. u = three uniform draws, shared across policies
     so every policy faces the same buyers (common random numbers)."""
     u_fix, u_accept, u_return = u
@@ -55,14 +57,16 @@ def outcome(order, action, ask_address, u, costs):
     shipped = replace(order, address="complete") if fixed else order
     if action != "ship":
         cost += costs.confirm_cost if action == "confirm" else costs.message_cost
-        accepted = u_accept < TRUTH["accept"][action][t]
+        key = f"partial_cod@{advance}" if action == "partial_cod" else action
+        accepted = u_accept < TRUTH["accept"][key][t]
         if accepted:
             mode = NUDGE_MODE[action]
         elif action != "prepaid_discount":  # no confirmation or no advance: seller cancels
             return {"profit": -cost, "accepted": False, "returned": None, "address_fixed": fixed}
     returned = u_return < true_risk(shipped, mode)
     discount = costs.discount(order.value) if action == "prepaid_discount" and accepted else 0
-    profit = -costs.loss(order.value, mode) if returned else costs.gain(order.value, mode, discount)
+    adv = min(advance, order.value) if mode == "partial" else 0
+    profit = -costs.loss(order.value, mode, adv) if returned else costs.gain(order.value, mode, discount, adv)
     return {"profit": profit - cost, "accepted": accepted, "returned": returned, "address_fixed": fixed}
 
 
@@ -105,7 +109,8 @@ def simulate(n=3000, seed=1, costs=None, engine=None):
     names = ["ship", "confirm", "prepaid_discount", "partial_cod", "codsense"]
     blank = lambda: {"orders": 0, "profit": 0.0, "returned": 0, "shipped": 0, "cancelled": 0}
     stats = {p: blank() for p in names}
-    tiers = {p: {t: blank() | {"actions": dict.fromkeys(ACTIONS, 0)} for t in (1, 2, 3)} for p in ("ship", "codsense")}
+    tiers = {p: {t: blank() | {"actions": dict.fromkeys(ACTIONS, 0), "advances": dict.fromkeys(ADVANCES, 0)}
+                 for t in (1, 2, 3)} for p in ("ship", "codsense")}
     curve, cod_orders = [], 0
 
     def add(policy, r, order, action=None):
@@ -133,9 +138,11 @@ def simulate(n=3000, seed=1, costs=None, engine=None):
             for p in names[:-1]:
                 add(p, outcome(order, p, False, u, costs), order, p)
             d = engine.decide(order, sample=True)
-            r = outcome(order, d["action"], d["ask_address"], u, costs)
-            engine.learn(order, d["action"], r["accepted"], r["returned"], r["address_fixed"])
+            r = outcome(order, d["action"], d["ask_address"], u, costs, d["advance"])
+            engine.learn(order, d["action"], r["accepted"], r["returned"], r["address_fixed"], d["advance"])
             add("codsense", r, order, d["action"])
+            if d["action"] == "partial_cod":
+                tiers["codsense"][order.tier]["advances"][d["advance"]] += 1
         if (i + 1) % max(1, n // 60) == 0 or i + 1 == n:
             curve.append({"orders": i + 1} | {p: round(stats[p]["profit"]) for p in names})
 

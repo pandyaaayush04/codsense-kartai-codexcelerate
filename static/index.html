@@ -190,6 +190,17 @@
   .compare { display: grid; gap: 16px; }
   @media (min-width: 720px) { .compare { grid-template-columns: 1fr 1fr; } }
   .compare > div { border: 1px solid var(--rule); padding: 16px; }
+  a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
+  @media (hover: hover) { a:hover { text-decoration-thickness: 2px; } }
+  .file-btn {
+    display: inline-flex; align-items: center; min-height: 44px; padding: 10px 16px; cursor: pointer; margin: 0;
+    font: 600 15px/1.2 var(--body); background: var(--ink); color: var(--paper); border: 2px solid var(--ink);
+    transition: transform 160ms var(--ease-out);
+  }
+  .file-btn:active { transform: scale(0.97); }
+  .file-btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .batch-table { max-height: 480px; overflow: auto; overscroll-behavior: contain; margin-top: 16px; }
+  .batch-table th { position: sticky; top: 0; background: var(--paper); z-index: 1; }
   #change:empty { display: none; }
 
   /* chart */
@@ -220,7 +231,7 @@
     .listbox, .listbox.open { transform: none; }
     details > summary::before, .select-btn::after { transition: none; }
     button { transition: none; }
-    button:active:not(:disabled) { transform: none; }
+    button:active:not(:disabled), .file-btn:active { transform: none; }
     .fade { animation: fade-only 200ms ease; }
     @keyframes fade-only { from { opacity: 0; } }
   }
@@ -311,9 +322,23 @@
     </div>
   </section>
 
+  <section aria-labelledby="sb">
+    <div class="sec-head">
+      <h2 id="sb"><span class="step">2</span>Upload today's orders</h2>
+      <p class="muted small">Upload a CSV of the day's orders and get a recommendation for every one, riskiest first, with the extra profit for the whole file.</p>
+    </div>
+    <div class="actions" style="align-items:center">
+      <label class="file-btn"><input type="file" id="csv" accept=".csv,text/csv" class="sr">Choose CSV file</label>
+      <button type="button" id="csv-sample">Try the sample file</button>
+      <a href="/sample_orders.csv" download class="small" style="padding:10px 4px">Download sample CSV</a>
+    </div>
+    <p class="hint">Columns: <span class="mono">order_id, value, payment, buyer, pincode, address</span>. Only <span class="mono">value</span> is required; payment is cod or prepaid, buyer is new or repeat. Up to 500 orders.</p>
+    <div id="batch-result" aria-live="polite"></div>
+  </section>
+
   <section aria-labelledby="s2">
     <div class="sec-head">
-      <h2 id="s2"><span class="step">2</span>Delivery results come in</h2>
+      <h2 id="s2"><span class="step">3</span>Delivery results come in</h2>
       <p class="muted small">Every delivered or returned parcel updates the model. Record results on the order above one by one, or load a simulated delivery history to watch the recommendation change.</p>
     </div>
     <div class="actions">
@@ -324,7 +349,7 @@
 
   <section aria-labelledby="s3">
     <div class="sec-head">
-      <h2 id="s3"><span class="step">3</span>Try a rule before using it</h2>
+      <h2 id="s3"><span class="step">4</span>Try a rule before using it</h2>
       <p class="muted small">Change your costs and see what CODSense would have earned against fixed rules on the same simulated buyers.</p>
     </div>
     <div class="grid-2">
@@ -339,12 +364,12 @@
         </div>
         <div class="row">
           <div><label for="c-discount">Prepaid discount (%)</label><input id="c-discount" type="number" min="0" max="50" step="1" data-k="discount_pct" data-scale="100"></div>
-          <div><label for="c-advance">COD advance (%)</label><input id="c-advance" type="number" min="0" max="100" step="1" data-k="advance_pct" data-scale="100"></div>
+          <div><label for="c-lost">Cost of a lost buyer (₹)</label><input id="c-lost" type="number" min="0" max="5000" step="10" data-k="lost_buyer"></div>
         </div>
         <div>
           <label for="c-orders">Simulated orders</label>
           <input id="c-orders" type="number" min="100" max="20000" step="100" value="3000">
-          <p class="hint">Loss per return: ₹350 is ClickPost's loaded cost on a ₹1,200 order. The rest are editable assumptions.</p>
+          <p class="hint">Cost of a lost buyer: future profit lost when a buyer walks away from a confirmation or advance. Raise it to cancel fewer orders. CODSense picks the advance itself (₹49, ₹99 or ₹149) and learns what buyers in each city tier accept. Loss per return: ₹350 is ClickPost's loaded cost on a ₹1,200 order. The rest are editable assumptions.</p>
         </div>
         <div class="actions">
           <button type="submit" class="primary" id="run">Run simulation</button>
@@ -358,10 +383,10 @@
 
   <section aria-labelledby="s4">
     <div class="sec-head">
-      <h2 id="s4"><span class="step">4</span>Fairness by city tier</h2>
+      <h2 id="s4"><span class="step">5</span>Fairness by city tier</h2>
       <p class="muted small">Tier-3 buyers return more parcels (12.0% vs 6.6% in metros, ClickPost), so pincode-wide COD blocks hit them first. CODSense keeps a way to order open for every tier. Here is what it asks of each.</p>
     </div>
-    <div id="fair"><div class="empty">Run the simulation in step 3 to see the breakdown.</div></div>
+    <div id="fair"><div class="empty">Run the simulation in step 4 to see the breakdown.</div></div>
   </section>
 </main>
 
@@ -525,11 +550,19 @@ function renderDecision(d) {
     ${options ? `<div><div class="eyebrow">Every option, expected profit per order</div>
       <div class="table-scroll"><table style="margin-top:8px"><thead><tr><th>Option</th><th class="n">Expected</th></tr></thead><tbody>${options}</tbody></table></div>
       <p class="hint">Includes your costs, the chance the buyer says yes, and cancelled orders when they don't. You can override: pick any option.</p></div>` : ""}
+    ${d.options.length ? `<div>
+      <div class="eyebrow">After dispatch</div>
+      <p class="small" style="margin-top:4px">If the courier can't deliver, CODSense updates the risk and suggests the next step.</p>
+      <div class="actions" style="margin-top:12px"><button type="button" id="attempt-btn">Courier reports a failed attempt</button></div>
+      <div id="attempt-result" aria-live="polite"></div>
+    </div>` : ""}
     ${outcomeForm(d)}
     </div></div>
   </article>`;
   $("#outcome-form")?.addEventListener("submit", recordOutcome);
   $("#reply-form")?.addEventListener("submit", sendReply);
+  state.attempts = 0;
+  $("#attempt-btn")?.addEventListener("click", failedAttempt);
   $("#sample-reply")?.addEventListener("click", () => {
     $("#reply-text").value = "Ghar no 22, Hanuman Mandir ke paas, Station Road";
     $("#reply-text").focus();
@@ -563,7 +596,27 @@ function replyBlock(d) {
     ${fields ? `<ul class="reasons" aria-label="What the AI read from the reply">${fields}</ul>` : ""}
     <p class="small" style="margin-top:8px">Address now: ${esc(r.full_address)} <span class="muted">(${d.address_check.status === "complete" ? "complete" : "still missing " + esc(d.address_check.missing.join(", ") || "details")})</span></p>
     <p class="small" style="margin-top:4px">Return risk <b class="num red">${pct(r.before.risk)} → ${pct(d.risk.risk)}</b> · expected profit <b class="num">${inr(r.before.expected_profit)} → ${inr(d.expected_profit)}</b></p>
+    ${r.answer ? `<p class="small" style="margin-top:12px">Reply to the buyer <span class="muted">· ${r.answer_source === "llm" ? "written by the AI model" : "template, AI model unavailable right now"}</span></p>
+    <p class="bubble" lang="${esc(state.order?.lang || "en")}" style="background:var(--paper)">${esc(r.answer)}</p>` : ""}
   </div>`;
+}
+
+async function failedAttempt(ev) {
+  state.attempts = state.attempts ? 3 : 1;
+  await busy(ev.currentTarget, "Updating…", async () => {
+    try {
+      const r = await api("/attempt", { order_id: state.decision.order_id, attempts: state.attempts });
+      const rows = r.options.map((o, i) => `<tr class="${i ? "" : "best"}"><td>${esc(o.label)}${i ? "" : '<span class="tag">Best</span>'}</td>
+        <td class="n red">${pct(o.risk)}</td><td class="n">${inr(o.expected_profit)}</td></tr>`).join("");
+      $("#attempt-result").innerHTML = `<div class="fade" style="margin-top:16px">
+        <p>Failed attempt ${r.attempts}${r.attempts >= 3 ? " or more" : ""}: return risk <b class="num red">${pct(r.risk_before)} → ${pct(r.risk_after)}</b></p>
+        <p class="hint">Bayes' theorem: 97% of returned parcels had a failed attempt first (ClickPost), against about 12% of delivered ones, so each failed attempt makes a return about ${r.likelihood_ratio}× more likely.${r.attempts >= 3 ? " After 3 or more attempts, 88.5% of parcels come back (ClickPost)." : ""}</p>
+        <div class="table-scroll"><table style="margin-top:8px"><thead><tr><th>Next step</th><th class="n">Risk</th><th class="n">Expected</th></tr></thead><tbody>${rows}</tbody></table></div>
+      </div>`;
+    } catch (e) { $("#attempt-result").innerHTML = `<p class="note warn">${esc(e.message)}</p>`; }
+  });
+  $("#attempt-btn").textContent = "Courier reports 3 or more failed attempts";
+  if (state.attempts === 3) $("#attempt-btn").disabled = true;
 }
 
 async function sendReply(ev) {
@@ -647,6 +700,10 @@ function renderSim(sim) {
     <div class="table-scroll" style="margin-top:16px"><table>
       <thead><tr><th>Policy</th><th class="n">Profit</th><th class="n">vs ship-all</th><th class="n">Returned</th><th class="n">Cancelled</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
+    <h3 style="margin-top:28px">Can you trust the risk numbers?</h3>
+    <p class="small muted" style="margin-top:4px;max-width:72ch">Unseen orders grouped into 10 bands by predicted risk. Each point compares the average predicted risk with the true risk in the simulated world. Points on the dashed line mean the percentages can be taken at face value.</p>
+    <div id="calib" class="chart-box" style="margin-top:8px;max-width:440px"></div>
+    <details style="margin-top:8px"><summary>Show calibration as a table</summary>${calibTable(sim)}</details>
     <p class="hint" style="margin-top:12px">Same simulated buyers for every policy. Simulated world checks: ${passed}/${checks.length} pass (${checks.map(([k]) => esc(k)).join("; ")}).
       ${sim.calibration.interval_coverage ? `The 90% range contained the true risk for ${pct(sim.calibration.interval_coverage)} of unseen orders.` : ""}</p>
   </div>`;
@@ -655,6 +712,7 @@ function renderSim(sim) {
     { key: "ship", name: "Ship all COD", color: "var(--series-2)", dash: "6 4" },
     { key: bestFixed, name: NAMES[bestFixed], color: "var(--series-3)" },
   ]);
+  drawCalibration($("#calib"), sim.calibration_before.deciles, sim.calibration.deciles, sim.orders);
   renderFair(sim.by_tier);
 }
 
@@ -702,24 +760,131 @@ function drawChart(box, curve, series) {
   });
   rect.addEventListener("pointerleave", () => { g.style.display = "none"; tip.classList.remove("on"); });
 }
+function calibTable(sim) {
+  const rows = sim.calibration.deciles.map((a, i) => {
+    const b = sim.calibration_before.deciles[i];
+    return `<tr><td class="n">${i + 1}</td><td class="n">${pct(b.predicted, 1)}</td><td class="n">${pct(b.true, 1)}</td><td class="n">${pct(a.predicted, 1)}</td><td class="n">${pct(a.true, 1)}</td></tr>`;
+  }).join("");
+  return `<div class="table-scroll"><table><thead><tr><th class="n">Band</th><th class="n">Before: predicted</th><th class="n">Before: true</th><th class="n">After: predicted</th><th class="n">After: true</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">Average gap to true risk: ${(sim.calibration_before.mean_abs_error * 100).toFixed(1)} points before learning, ${(sim.calibration.mean_abs_error * 100).toFixed(1)} points after.</p>`;
+}
+
+// Reliability diagram: predicted risk (x) against true risk (y), with the perfect-calibration diagonal.
+function drawCalibration(box, before, after, n) {
+  const W = Math.min(440, Math.max(280, box.clientWidth)), H = W, m = { l: 48, r: 16, t: 12, b: 40 };
+  const top = Math.min(1, Math.ceil(Math.max(...[...before, ...after].flatMap((d) => [d.predicted, d.true])) * 5) / 5);
+  const X = (v) => m.l + (v / top) * (W - m.l - m.r), Y = (v) => m.t + (1 - v / top) * (H - m.t - m.b);
+  const series = [
+    { name: "Before learning", data: before, color: "var(--series-2)", dash: "6 4" },
+    { name: `After ${n.toLocaleString("en-IN")} deliveries`, data: after, color: "var(--series-1)" },
+  ];
+  let grid = "";
+  for (let v = 0; v <= top + 1e-9; v += 0.2) {
+    grid += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)"/><text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end">${pct(v)}</text>`;
+    grid += `<text x="${X(v)}" y="${H - m.b + 18}" text-anchor="middle">${pct(v)}</text>`;
+  }
+  const lines = series.map((s) => `<path d="${s.data.map((d, i) => (i ? "L" : "M") + X(d.predicted).toFixed(1) + " " + Y(d.true).toFixed(1)).join("")}" fill="none" stroke="${s.color}" stroke-width="2" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""}/>`
+    + s.data.map((d) => `<circle cx="${X(d.predicted)}" cy="${Y(d.true)}" r="4.5" fill="${s.color}" stroke="var(--paper)" stroke-width="2"/>`).join("")).join("");
+  box.innerHTML = `<ul class="legend">${series.map((s) => `<li><i style="background:${s.color}"></i>${esc(s.name)}</li>`).join("")}<li><i style="background:var(--grey)"></i>Perfect calibration</li></ul>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Calibration: predicted versus true return risk, before and after learning. Table view below.">
+      ${grid}
+      <line x1="${X(0)}" y1="${Y(0)}" x2="${X(top)}" y2="${Y(top)}" stroke="var(--grey)" stroke-width="1.5" stroke-dasharray="3 4"/>
+      <text x="${m.l + (W - m.l - m.r) / 2}" y="${H - 4}" text-anchor="middle">Predicted risk</text>
+      <text transform="translate(12 ${m.t + (H - m.t - m.b) / 2}) rotate(-90)" text-anchor="middle">True risk</text>
+      ${lines}
+      <rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent"/>
+    </svg><div class="tip" aria-hidden="true"></div>`;
+  const svg = $("svg", box), tip = $(".tip", box);
+  $("rect", box).addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect(), s = W / r.width, x = (e.clientX - r.left) * s, y = (e.clientY - r.top) * s;
+    let best = null;
+    series.forEach((ser) => ser.data.forEach((d, i) => {
+      const dist = Math.hypot(X(d.predicted) - x, Y(d.true) - y);
+      if (!best || dist < best.dist) best = { dist, ser, d, i };
+    }));
+    if (!best || best.dist > 40) { tip.classList.remove("on"); return; }
+    tip.innerHTML = `<div><b>${esc(best.ser.name)} · band ${best.i + 1}</b></div><div><span>Predicted</span><b>${pct(best.d.predicted, 1)}</b></div><div><span>True</span><b>${pct(best.d.true, 1)}</b></div>`;
+    const left = X(best.d.predicted) / s, flip = left > r.width * 0.55;
+    tip.style.left = flip ? "" : left + 16 + "px"; tip.style.right = flip ? r.width - left + 16 + "px" : "";
+    tip.style.top = Y(best.d.true) / s + 24 + "px"; tip.classList.add("on");
+  });
+  $("rect", box).addEventListener("pointerleave", () => tip.classList.remove("on"));
+}
+
 function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= raw); }
+
+function usualAdvance(row) {
+  const [amount, n] = Object.entries(row.advances || {}).sort((a, b) => b[1] - a[1])[0] || [];
+  return n ? "₹" + amount : "—";
+}
 
 function renderFair(t) {
   const C = t.codsense, S = t.ship;
   const share = (r, a) => pct(r.actions[a] / Math.max(1, r.orders));
   const rows = [1, 2, 3].map((k) => `<tr><td>Tier ${k}${k === 1 ? " (metro)" : ""}</td><td class="n">${C[k].orders.toLocaleString("en-IN")}</td>
-    <td class="n">${share(C[k], "ship")}</td><td class="n">${share(C[k], "confirm")}</td><td class="n">${share(C[k], "prepaid_discount")}</td><td class="n">${share(C[k], "partial_cod")}</td>
+    <td class="n">${share(C[k], "ship")}</td><td class="n">${share(C[k], "confirm")}</td><td class="n">${share(C[k], "prepaid_discount")}</td><td class="n">${share(C[k], "partial_cod")}</td><td class="n">${usualAdvance(C[k])}</td>
     <td class="n">${pct(C[k].cancel_rate, 1)}</td><td class="n red">${pct(C[k].rto_rate, 1)}</td><td class="n red">${pct(S[k].rto_rate, 1)}</td>
     <td class="n">${inr(C[k].profit / Math.max(1, C[k].orders))}</td><td class="n">${inr(S[k].profit / Math.max(1, S[k].orders))}</td></tr>`).join("");
   const blocked = [1, 2, 3].every((k) => C[k].orders > 0);
   $("#fair").innerHTML = `<div class="fade">
     <div class="table-scroll"><table>
-      <thead><tr><th>City tier</th><th class="n">COD orders</th><th class="n">Ship as COD</th><th class="n">Confirm</th><th class="n">Discount</th><th class="n">Advance</th>
+      <thead><tr><th>City tier</th><th class="n">COD orders</th><th class="n">Ship as COD</th><th class="n">Confirm</th><th class="n">Discount</th><th class="n">Advance</th><th class="n">Usual advance</th>
       <th class="n">Cancelled</th><th class="n">Returned</th><th class="n">Returned, ship-all</th><th class="n">Profit / order</th><th class="n">Ship-all / order</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <p class="note" style="margin-top:16px">${blocked ? "No tier is blocked from COD. " : ""}Higher-risk tiers are asked for more (confirmation or an advance), and some of those buyers walk away: that is the cancelled column, counted as lost sales in every profit figure.</p>
   </div>`;
 }
+
+async function runBatch(text, name) {
+  const out = $("#batch-result");
+  out.innerHTML = `<p class="hint" style="margin-top:12px">Reading ${esc(name)}…</p>`;
+  try { renderBatch(await api("/batch", { csv: text }), name); }
+  catch (e) { out.innerHTML = `<p class="note warn" style="margin-top:12px">${esc(e.message)}</p>`; }
+}
+
+function renderBatch(b, name) {
+  const a = b.actions;
+  const rows = b.rows.map((r, i) => `<tr><td class="mono">${esc(r.id)}</td><td class="n">${inr(r.value)}</td>
+    <td>${r.place ? esc(r.place) + " · " : ""}tier ${r.tier}</td><td class="n red">${pct(r.risk)}</td><td>${esc(r.label)}</td>
+    <td class="n">${inr(r.expected_profit)}</td><td class="n muted">${inr(r.as_is_profit)}</td>
+    <td><button type="button" class="link" data-row="${i}" aria-label="Open order ${esc(r.id)}">Open</button></td></tr>`).join("");
+  const errs = b.errors.length ? `<div class="note warn" style="margin-top:16px"><b>${b.errors.length} row${b.errors.length > 1 ? "s" : ""} skipped.</b>
+    ${b.errors.slice(0, 5).map((e) => `Line ${e.line}: ${esc(e.error)}`).join(" · ")}${b.errors.length > 5 ? " …" : ""}</div>` : "";
+  $("#batch-result").innerHTML = `<div class="fade" style="margin-top:20px">
+    <div class="kpis">
+      <div><span class="small muted">Orders read from ${esc(name)}</span><b>${b.orders}</b><span class="small">${b.address_requests} need address details</span></div>
+      <div><span class="small muted">Expected profit with CODSense</span><b>${inr(b.expected_profit)}</b><span class="small">vs ${inr(b.as_is_profit)} shipping all as COD</span></div>
+      <div><span class="small muted">Extra profit from this file</span><b>${b.gain >= 0 ? "+" : ""}${inr(b.gain)}</b><span class="small">${a.partial_cod} advance · ${a.prepaid_discount} discount · ${a.confirm} confirm · ${a.ship} ship</span></div>
+    </div>
+    ${errs}
+    ${rows ? `<div class="table-scroll batch-table"><table>
+      <thead><tr><th>Order</th><th class="n">Value</th><th>Where</th><th class="n">Risk</th><th>Recommendation</th><th class="n">Expected</th><th class="n">As COD</th><th><span class="sr">Open</span></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <p class="hint">Riskiest orders first. Open any order to see the reasons, the options and the message for the buyer.</p>` : ""}
+  </div>`;
+  document.querySelectorAll("#batch-result [data-row]").forEach((btn) => btn.addEventListener("click", () => openRow(b.rows[+btn.dataset.row])));
+}
+
+function openRow(r) {
+  const f = $("#order"), i = r.input;
+  f.value.value = i.value; f.pincode.value = i.pincode || ""; f.address.value = i.address || "";
+  if (i.tier) selects.tier.set(i.tier);
+  f.querySelector(`[name=payment][value=${i.payment}]`).checked = true;
+  f.querySelector(`[name=buyer][value=${i.buyer}]`).checked = true;
+  $("#s1").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  decide();
+}
+
+$("#csv").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (file.size > 300000) { $("#batch-result").innerHTML = `<p class="note warn" style="margin-top:12px">That file is too large. Up to 500 orders per file.</p>`; return; }
+  runBatch(await file.text(), file.name);
+});
+$("#csv-sample").addEventListener("click", async (e) => {
+  await busy(e.currentTarget, "Loading…", async () => runBatch(await (await fetch("/sample_orders.csv")).text(), "sample_orders.csv"));
+});
 
 async function randomOrder() {
   await busy($("#random"), "Loading…", async () => {

@@ -20,6 +20,9 @@ Open http://127.0.0.1:8000 for the seller console, or /docs for the API. Self-ch
 | Endpoint | What it does |
 |---|---|
 | `POST /decide` | Risk, range, reasons, every option's expected profit, the recommendation, address check and buyer message |
+| `POST /batch` | A whole day's orders as CSV (`order_id, value, payment, buyer, pincode, address`, up to 500): a recommendation per order, riskiest first, and the extra profit for the file. Sample: `static/sample_orders.csv` |
+| `POST /reply` | The buyer's WhatsApp reply (any language): Gemini extracts house, street, landmark, city, pincode; rules re-check it; the order is decided again; Gemini writes the reply back (address confirmed plus the next step, or what is still missing) |
+| `POST /attempt` | The courier reports a failed delivery attempt: Bayes' theorem updates the risk and the next step is priced |
 | `POST /outcome` | Feed back what happened (accepted? delivered or returned?), the model updates |
 | `GET /simulate` | Synthetic orders through CODSense and fixed policies, with calibration checks |
 | `GET /pincode/{pin}` | India Post directory lookup with city tier |
@@ -35,8 +38,17 @@ Open http://127.0.0.1:8000 for the seller console, or /docs for the API. Self-ch
 - **Pincodes** (`data/pincodes.csv`): one row per pincode with district, state and whether any office delivers,
   built from the full India Post directory by `build_pincodes.py` (needs a free data.gov.in key). Lookups are local,
   so the app works without that API. City tier follows the HRA city classes by district (approximate).
+- **Advance amount**: for partial COD, CODSense chooses between ₹49, ₹99 and ₹149 and learns per city tier how
+  often buyers accept each (Thompson sampling). A seller-editable "cost of a lost buyer" prices the future orders lost
+  when a buyer walks away, so it does not trade fairness away for a few rupees.
+- **After dispatch**: a failed delivery attempt updates the risk with Bayes' theorem (97% of RTOs start with a failed
+  attempt, ClickPost; 12% of delivered parcels assumed); 3 or more attempts use ClickPost's 88.5%. Follow-ups (retry,
+  call, WhatsApp for a location pin) are priced like any other action.
+- **Calibration**: the simulator reports predicted vs true risk in 10 bands, before and after learning, shown as a
+  reliability diagram.
 - **Address** (`address.py`): pincode rules first (India Post directory), then an LLM writes the WhatsApp message asking
-  the buyer for the missing details in Hindi or English. Falls back to a template without an API key.
+  the buyer for the missing details in Hindi or English, and later reads the buyer's reply into structured fields.
+  Falls back to a template and plain rules without an API key.
 
 ## Real vs simulated
 

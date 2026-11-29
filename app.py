@@ -1,4 +1,6 @@
 """CODSense API. Run: .venv/Scripts/uvicorn app:app --reload   then open http://127.0.0.1:8000/docs"""
+import csv
+import io
 import itertools
 import os
 import random
@@ -8,7 +10,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 import address
 import synth
@@ -44,8 +46,8 @@ class OutcomeIn(BaseModel):
     address_fixed: bool | None = Field(None, description="Did the buyer send the missing address details?")
 
 
-@app.post("/decide")
-def decide(o: OrderIn):
+def evaluate(o: OrderIn):
+    """Pincode lookup, address rules and the decision for one order. Shared by /decide and /batch."""
     place, tier, pin_error = None, o.tier or 2, None
     if o.pincode:
         try:
@@ -58,13 +60,30 @@ def decide(o: OrderIn):
     addr = address.check(o.address, checked_pin, place) if o.address is not None else None
     order = Order(value=o.value, tier=tier, buyer=o.buyer, payment=o.payment,
                   address=addr["status"] if addr else "complete")
-    decision = state["engine"].decide(order)
+    return order, place, pin_error, checked_pin, addr, state["engine"].decide(order)
+
+
+@app.post("/decide")
+def decide(o: OrderIn):
+    order, place, pin_error, checked_pin, addr, decision = evaluate(o)
     if addr and decision["ask_address"]:
         addr["message"], addr["message_source"] = address.buyer_message(o.address, addr["missing"] + addr["problems"], o.lang)
     order_id = next(ids)
     decisions[order_id] = (order, decision, {"address": o.address, "pincode": checked_pin, "place": place,
-                                             "pin_error": pin_error})
+                                             "pin_error": pin_error, "lang": o.lang})
     return payload(order_id, order, place, pin_error, addr, decision)
+
+
+def next_step(order, decision):
+    """What the buyer has to do next, in words, for the store's reply."""
+    a, eng = decision["action"], state["engine"]
+    if a == "partial_cod":
+        return f"Please pay a ₹{decision['advance']} advance online; the rest is cash on delivery."
+    if a == "prepaid_discount":
+        return f"Pay online now and get ₹{eng.costs.discount(order.value)} off."
+    if a == "confirm":
+        return "Please reply YES to confirm your order so we can send it."
+    return "We will pack and send your order now."
 
 
 def payload(order_id, order, place, pin_error, addr, decision):
@@ -94,8 +113,11 @@ def reply(r: ReplyIn):
     order = replace(order, address=addr["status"], tier=place["tier"] if place else order.tier)
     decision = engine.decide(order)
     decisions[r.order_id] = (order, decision, ctx | {"address": full, "pincode": pin, "place": place})
+    answer, answer_source = address.followup_message(full, addr["missing"] + addr["problems"],
+                                                     next_step(order, decision), ctx.get("lang", "en"))
     return payload(r.order_id, order, place, ctx["pin_error"], addr, decision) | {"reply": {
         "fields": fields, "full_address": full, "source": source,
+        "answer": answer, "answer_source": answer_source,
         "before": {"risk": before["risk"]["risk"], "label": before["label"], "expected_profit": before["expected_profit"]}}}
 
 
@@ -104,8 +126,63 @@ def outcome(o: OutcomeIn):
     if o.order_id not in decisions:
         raise HTTPException(404, "Unknown order_id")
     order, decision, _ = decisions[o.order_id]
-    state["engine"].learn(order, decision["action"], o.accepted, o.returned, o.address_fixed)
+    state["engine"].learn(order, decision["action"], o.accepted, o.returned, o.address_fixed, decision["advance"])
     return {"learned": True, "live_outcomes": len(state["engine"].history), "now": state["engine"].decide(order)}
+
+
+class BatchIn(BaseModel):
+    csv: str = Field(max_length=300_000, description="CSV text with a header row")
+
+
+BATCH_LIMIT = 500
+
+
+@app.post("/batch")
+def batch(b: BatchIn):
+    """A whole day's orders from a CSV: a recommendation for every row, riskiest first, plus the totals."""
+    rows = list(csv.DictReader(io.StringIO(b.csv.lstrip("\ufeff"))))
+    if not rows:
+        raise HTTPException(422, "The file has no rows. Put the column names in the first line.")
+    if len(rows) > BATCH_LIMIT:
+        raise HTTPException(422, f"Up to {BATCH_LIMIT} orders per file; this one has {len(rows)}.")
+    results, errors = [], []
+    for n, raw in enumerate(rows, start=2):  # line 1 is the header
+        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
+        try:
+            o = OrderIn(value=row.get("value") or 0, payment=(row.get("payment") or "cod").lower(),
+                        buyer=(row.get("buyer") or "new").lower(), pincode=row.get("pincode") or None,
+                        tier=int(row["tier"]) if row.get("tier") else None, address=row.get("address") or None)
+        except (ValueError, ValidationError) as e:
+            errors.append({"line": n, "error": str(e).splitlines()[0] if not isinstance(e, ValidationError)
+                           else "; ".join(f"{x['loc'][0]}: {x['msg']}" for x in e.errors())})
+            continue
+        order, place, pin_error, _, addr, d = evaluate(o)
+        results.append({"line": n, "id": row.get("order_id") or row.get("id") or str(n - 1), "input": o.model_dump(),
+                        "value": o.value, "payment": o.payment, "tier": order.tier,
+                        "place": f"{place['district']}, {place['state']}" if place else None,
+                        "risk": d["risk"]["risk"], "action": d["action"], "label": d["label"], "ask_address": d["ask_address"],
+                        "expected_profit": d["expected_profit"], "as_is_profit": d.get("as_is_profit", d["expected_profit"])})
+    results.sort(key=lambda r: -r["risk"])
+    expected = sum(r["expected_profit"] for r in results)
+    as_is = sum(r["as_is_profit"] for r in results)
+    return {"orders": len(results), "errors": errors, "expected_profit": round(expected), "as_is_profit": round(as_is),
+            "gain": round(expected - as_is), "address_requests": sum(r["ask_address"] for r in results),
+            "actions": {a: sum(r["action"] == a for r in results) for a in ("ship", "confirm", "prepaid_discount", "partial_cod")},
+            "rows": results}
+
+
+class AttemptIn(BaseModel):
+    order_id: int
+    attempts: Literal[1, 3] = Field(1, description="1 = first failed attempt, 3 = three or more")
+
+
+@app.post("/attempt")
+def attempt(a: AttemptIn):
+    """The courier reports a failed delivery attempt: Bayes' theorem raises the risk, then price the next step."""
+    if a.order_id not in decisions:
+        raise HTTPException(404, "Unknown order_id")
+    order, decision, _ = decisions[a.order_id]
+    return state["engine"].after_failed_attempt(order, decision["risk"]["risk"], a.attempts)
 
 
 @app.get("/pincode/{pincode}")
@@ -124,8 +201,8 @@ class CostsIn(BaseModel):
     shipping: float = Field(70, ge=0, le=1000)
     rto_loss: float = Field(350, ge=0, le=5000)
     discount_pct: float = Field(0.05, ge=0, le=0.5)
-    advance_pct: float = Field(0.10, ge=0, le=1)
     confirm_cost: float = Field(3, ge=0, le=100)
+    lost_buyer: float = Field(60, ge=0, le=5000, description="Future profit lost when a buyer walks away")
 
 
 class SimulateIn(BaseModel):
@@ -138,13 +215,16 @@ class SimulateIn(BaseModel):
 @app.post("/simulate")
 def simulate(s: SimulateIn):
     """Synthetic orders through CODSense and fixed policies on the same buyers, with the seller's costs."""
-    result = synth.simulate(s.orders, s.seed, Costs(**s.costs.model_dump()))
+    costs = Costs(**s.costs.model_dump())
+    before = synth.calibration(Engine(costs))  # industry rates only, no delivery history
+    result = synth.simulate(s.orders, s.seed, costs)
     engine = result.pop("engine")
     engine.refit()
     if s.train_live:
         engine.rng = random.Random(7)
         state["engine"] = engine
     return result | {"world_checks": synth.check_world(), "calibration": synth.calibration(engine),
+                     "calibration_before": before,
                      "live_outcomes": len(state["engine"].history)}
 
 
