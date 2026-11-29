@@ -88,7 +88,7 @@ def next_step(order, decision):
 
 def payload(order_id, order, place, pin_error, addr, decision):
     return {"order_id": order_id, "order": order.__dict__ | {"value_band": order.value_band}, "pincode": place,
-            "pincode_error": pin_error, "address_check": addr, **decision}
+            "pincode_error": pin_error, "address_check": addr, "live_outcomes": len(state["engine"].history), **decision}
 
 
 class ReplyIn(BaseModel):

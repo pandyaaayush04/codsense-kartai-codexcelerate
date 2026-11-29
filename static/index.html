@@ -493,6 +493,7 @@ async function decide() {
     try {
       state.order = order;
       state.decision = await api("/decide", order);
+      $("#live-count").textContent = state.decision.live_outcomes.toLocaleString("en-IN");
       renderDecision(state.decision);
     } catch (e) { $("#form-error").textContent = e.message; }
   });
